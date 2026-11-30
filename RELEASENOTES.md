@@ -1,6 +1,11 @@
 ### New `CheckDowngrade` action
 
 The new `CheckDowngrade` action can fail a workflow when an app artifact has a lower version than the corresponding app installed in a Business Central environment. The check is opt-in through the [`failOnAppVersionDowngrade`](https://aka.ms/algosettings#failOnAppVersionDowngrade) setting, which can be set in repository/project settings or per environment in `DeployTo<environmentName>`. When enabled, the CI/CD workflow runs the check before deploying to the environment, and the `Deploy` action re-validates installed versions immediately before publishing (for both Dev and PTE scopes), so a higher version installed by a concurrent run after the initial check still fails the deployment. The Publish To Environment workflow enforces the same check in the `Deploy` action immediately before publishing. The check is skipped for environments deployed using a custom `.github/DeployTo<EnvironmentType>.ps1` script.
+## v10.1
+
+### Optional draft PR build skipping
+
+The new `skipDraftPullRequests` setting (default `false`) lets PTE and AppSource repositories skip AL-Go's built-in PR build jobs while a pull request is draft and build when it is marked ready for review. Custom jobs remain user-managed and are not modified. Default behavior and merge-queue builds are unchanged. Run **Update AL-Go System Files** after changing the setting. See [skipDraftPullRequests](Scenarios/settings.md#skipDraftPullRequests).
 
 ### Separate test execution from RunPipeline (PREVIEW)
 
@@ -39,6 +44,16 @@ AL-Go for GitHub is now supported on GitHub Enterprise Edition with data residen
 AL-Go repositories can now opt in to AI-powered review of AL pull requests, with configurable models, target branches, excluded authors, and BCQuality skills and knowledge. See [Enable Copilot code review](Scenarios/Agents/CopilotCodeReview.md) for setup, organization policy requirements, and operational details.
 
 ### Issues
+
+- Issue 2443 - GitHub App token requests are now retried, so a transient error such as a 404 on the installation lookup no longer fails the workflow.
+
+- Issue 2454 - Fix separate test execution on Windows PowerShell 5.1 when an app contains multiple test codeunits, preserving each codeunit's ID and test methods.
+
+- Issue 2417 - Fix workspace compilation with versioning strategy 3 to preserve each app's build number instead of failing with "build ('-1') must be a non-negative value". Explicit build number zero is now applied correctly.
+
+- Issue 2438 - Create Release with app version `latest` now sorts repository artifacts by creation time before selecting the latest artifact for each project. Previously it relied on the order returned by the GitHub artifacts API (artifact id, which isn't chronological), so projects could resolve to artifacts from different, older CI/CD runs and the release failed with "The build selected for release doesn't contain all projects". That error now names the mismatching artifact and commits.
+
+- Issue 2437 - Create Release no longer fails with "No artifacts found for this project" when the repository contains a test project (a project with `projectsToTest`). Test projects don't build apps and are now skipped when determining release artifacts.
 
 - Issue 2398 - Preserve dependency paths containing commas when passing a single app to Run-AlPipeline. Download Project Dependencies now warns with the complete path if a resolved dependency file is missing, without changing the output lists.
 
