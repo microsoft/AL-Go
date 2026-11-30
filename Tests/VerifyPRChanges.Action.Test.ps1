@@ -74,6 +74,50 @@ Describe 'VerifyPRChanges Action Tests' {
         } | Should -Throw
     }
 
+    It 'should reject protected path <filename> regardless of casing or a trailing slash' -TestCases @(
+        @{ filename = '.GitHub/Pull Request Build.settings.json' }
+        @{ filename = '.GITHUB/AL-Go-Settings.json' }
+        @{ filename = '.al-go/settings.json' }
+        @{ filename = 'app/.aL-gO/settings.json' }
+        @{ filename = '.github' }
+        @{ filename = '.GitHub' }
+        @{ filename = '.AL-Go' }
+        @{ filename = 'proj2/.AL-Go' }
+        @{ filename = 'proj2/.al-go' }
+    ) {
+        Param($filename)
+
+        Mock -CommandName Invoke-WebRequest -MockWith { @{"Content" = '{ "changed_files": 1 }'} } -ParameterFilter { $Uri -and $Uri -notmatch "/files" }
+        Mock -CommandName Invoke-WebRequest -MockWith {
+            @{"Content" = ConvertTo-Json -InputObject @(@{ filename = $filename; status = 'added' })}
+        } -ParameterFilter { $Uri -and $Uri -match "/files" }
+
+        {
+            & $scriptPath `
+                -prBaseRepository "microsoft/AL-Go" `
+                -pullRequestId "123456" `
+                -token "ABC"
+        } | Should -Throw "Pull Request containing changes to scripts, workflows, CODEOWNERS or AL-Go configuration are not allowed from forks."
+    }
+
+    It 'should allow an unprotected path sharing a protected prefix <filename>' -TestCases @(
+        @{ filename = '.github-notes.json' }
+        @{ filename = '.AL-Go-notes.json' }
+        @{ filename = 'proj2/.AL-Go-backup/settings.json' }
+    ) {
+        Param($filename)
+
+        Mock -CommandName Invoke-WebRequest -MockWith { @{"Content" = '{ "changed_files": 1 }'} } -ParameterFilter { $Uri -and $Uri -notmatch "/files" }
+        Mock -CommandName Invoke-WebRequest -MockWith {
+            @{"Content" = ConvertTo-Json -InputObject @(@{ filename = $filename; status = 'added' })}
+        } -ParameterFilter { $Uri -and $Uri -match "/files" }
+
+        & $scriptPath `
+            -prBaseRepository "microsoft/AL-Go" `
+            -pullRequestId "123456" `
+            -token "ABC"
+    }
+
     It 'should fail if the PR is from a fork and changes a yml file' {
         Mock -CommandName Invoke-WebRequest -MockWith {  @{"Content" = '{ "changed_files": 1 }' } } -ParameterFilter { $Uri -and $Uri -notmatch "/files"}
         Mock -CommandName Invoke-WebRequest -MockWith {  @{"Content" = '[{"filename":".github/workflows/test.yaml","status":"modified"}]' } } -ParameterFilter { $Uri -and $Uri -match "/files"}
