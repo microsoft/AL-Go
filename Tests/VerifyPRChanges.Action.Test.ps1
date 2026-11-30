@@ -1,4 +1,7 @@
-﻿Get-Module TestActionsHelper | Remove-Module -Force
+﻿[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'filename', Justification = 'Test case parameters are used inside Invoke-WebRequest mock scriptblocks')]
+Param()
+
+Get-Module TestActionsHelper | Remove-Module -Force
 Import-Module (Join-Path $PSScriptRoot 'TestActionsHelper.psm1')
 $errorActionPreference = "Stop"; $ProgressPreference = "SilentlyContinue"; Set-StrictMode -Version 2.0
 
