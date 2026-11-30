@@ -40,7 +40,7 @@ on:
         default: 'preview'
 
 env:
-  TestUpgradesFromVersion: 'v8.0'
+  TestUpgradesFromVersion: 'v9.0'
 
 defaults:
   run:
