@@ -1,9 +1,21 @@
-﻿[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'directCommit', Justification = 'False positive.')]
+<#
+.SYNOPSIS
+Publishes AL-Go templates and actions using the specified deployment configuration.
+.PARAMETER config
+Target repositories, branch, and deployment settings.
+.PARAMETER directCommit
+Whether to commit directly instead of opening a pull request.
+.PARAMETER private
+Creates missing repositories privately, for E2E template deployment. Normal publication remains public.
+#>
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'directCommit', Justification = 'False positive.')]
 Param(
     [Parameter(Mandatory=$true)]
     [Hashtable] $config,
     [Parameter(Mandatory=$false)]
-    [bool] $directCommit
+    [bool] $directCommit,
+    [Parameter(Mandatory=$false)]
+    [switch] $private
 )
 
 Import-Module (Join-Path $PSScriptRoot "..\Actions\Github-Helper.psm1" -Resolve) -DisableNameChecking
@@ -109,8 +121,8 @@ try {
     }
 
     if ($config.branch -eq 'preview' -or $config.githubOwner -ne 'microsoft') {
-        # When deploying to preview, we are NOT going to deploy to a branch in the AL-Go-Actions repository
-        # Instead, we are going to have AL-Go-PTE and AL-Go-AppSource point directly to the SHA in AL-Go
+        # Preview and fork deployments do not deploy a separate AL-Go-Actions branch.
+        # Instead, AL-Go-PTE and AL-Go-AppSource point directly to the source SHA in AL-Go.
         $dstOwnerAndRepo += @{
             "actionsRepo" = "$srcOwnerAndRepo/Actions@$srcSHA"
         }
@@ -173,9 +185,13 @@ try {
             }
         }
         catch {
-            Write-Host "gh repo create $($config.githubOwner)/$repo --public --clone"
+            $visibility = '--public'
+            if ($private) {
+                $visibility = '--private'
+            }
+            Write-Host "gh repo create $($config.githubOwner)/$repo $visibility --clone"
             $ownerRepo = "$($config.githubOwner)/$repo"
-            invoke-gh repo create $ownerRepo --public --clone
+            invoke-gh repo create $ownerRepo $visibility --clone
             Start-Sleep -Seconds 10
             Set-Location $repo
             invoke-git checkout -b $branch
@@ -204,9 +220,9 @@ try {
                     $useBranch = $branch
                 }
 
-                # Replace URL's to actions repository first if we are deploying to a preview branch
-                # When deploying to a release branch, these URLs are replaced by the following code
-                if ($config.branch -eq 'preview') {
+                # Preview and fork deployments use the source SHA because they do not deploy an AL-Go-Actions branch.
+                # For Microsoft release deployments, the following replacement points URLs to the deployed branch.
+                if ($config.branch -eq 'preview' -or $config.githubOwner -ne 'microsoft') {
                     $regex = "^(.*)https:\/\/raw\.githubusercontent\.com\/microsoft\/AL-Go-Actions\/$originalBranch(.*)$"
                     $replace = "`${1}https://raw.githubusercontent.com/$srcOwnerAndRepo/$($srcSHA)/Actions`${2}"
                     $lines = $lines | ForEach-Object { $_ -replace $regex, $replace }

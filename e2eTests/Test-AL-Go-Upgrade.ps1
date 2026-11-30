@@ -1,6 +1,7 @@
 ﻿[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidGlobalVars', '', Justification = 'Global vars used for local test execution only.')]
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'All scenario tests have equal parameter set.')]
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingPlainTextForPassword', '', Justification = 'Secrets are transferred as plain text.')]
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidDefaultValueSwitchParameter', '', Justification = 'Private fixtures are the default while preserving existing -private and -private:$false callers.')]
 Param(
     [switch] $github,
     [string] $githubOwner = $global:E2EgithubOwner,
@@ -12,7 +13,7 @@ Param(
     [string] $release = "v2.2",
     [string] $template = $global:pteTemplate,
     [switch] $appSourceApp,
-    [switch] $private
+    [switch] $private = $true
 )
 
 Write-Host -ForegroundColor Yellow @'
@@ -25,7 +26,7 @@ Write-Host -ForegroundColor Yellow @'
 #                                                   | |     __/ |
 #                                                   |_|    |___/
 #
-# This scenario runs for every previously released version of GitHub Go - both for PTEs and AppSource Apps
+# This scenario runs for every previously released version at or above the configured TestUpgradesFromVersion cutoff - both for PTEs and AppSource Apps
 # The scenario tests that we do not break existing CI/CD workflows and that existing repositories can upgrade to newest version
 #
 # - Login
@@ -47,6 +48,7 @@ $prevLocation = Get-Location
 
 Remove-Module e2eTestHelper -ErrorAction SilentlyContinue
 Import-Module (Join-Path $PSScriptRoot "e2eTestHelper.psm1") -DisableNameChecking
+. (Join-Path $PSScriptRoot '..\Actions\CheckForUpdates\yamlclass.ps1')
 
 $repository = "$githubOwner/$repoName"
 $branch = "main"
@@ -61,7 +63,7 @@ else {
 $template = "https://github.com/$template"
 
 # Login
-SetTokenAndRepository -github:$github -githubOwner $githubOwner -appId $e2eAppId -appKey $e2eAppKey -repository $repository
+SetTokenAndRepository -github:$github -githubOwner $githubOwner -appId $e2eAppId -appKey $e2eAppKey -repository $repository -ghTokenWorkflow $algoauthapp
 
 # Create repo
 CreateAlGoRepository -github:$github -template "$($orgTemplate)@$($release)" -contentPath (Join-Path $PSScriptRoot $contentPath) -branch $branch -private:$private
@@ -115,6 +117,18 @@ $runs++
 # Wait for PR handler to start
 Start-Sleep -seconds 100
 MergePRandPull -branch $branch | Out-Null
+# Without opt-in, older updaters copy manual-only review workflows; current updaters omit them.
+foreach ($workflow in @('CopilotPRReview.yaml', 'CopilotPRReviewRunner.yaml')) {
+    $workflowPath = Join-Path $repoPath ".github\workflows\$workflow"
+    if (-not (Test-Path $workflowPath)) { continue }
+    $yaml = [Yaml]::Load($workflowPath)
+    ($yaml.GetNextLevel('on:/') -join ',') | Should -Be 'workflow_dispatch:'
+    $entryJob = if ($workflow -eq 'CopilotPRReview.yaml') { 'Intake' } else { 'prepare' }
+    $reviewEvent = if ($workflow -eq 'CopilotPRReview.yaml') { 'pull_request' } else { 'workflow_run' }
+    $guard = $yaml.GetProperty("jobs:/$($entryJob):/if:")
+    $guard | Should -Match "^github\.event_name == '$reviewEvent'(\s*&&|\s*$)"
+    $guard | Should -Not -Match '\|\|'
+}
 if ($releaseVersion -ge [System.Version]"2.2") {
     # Expected Run: Pull Request Handler triggered by pull_request
     $runs++

@@ -1,6 +1,194 @@
 ﻿Get-Module Github-Helper | Remove-Module -Force
 Import-Module (Join-Path $PSScriptRoot '..\Actions\Github-Helper.psm1' -Resolve)
 
+Describe "FindLatestSuccessfulCICDRun" {
+    BeforeAll {
+        . (Join-Path $PSScriptRoot '../Actions/AL-Go-Helper.ps1')
+    }
+
+    BeforeEach {
+        $script:responses = [System.Collections.Queue]::new()
+        Mock Start-Sleep -ModuleName Github-Helper {}
+        Mock Write-Host -ModuleName Github-Helper {}
+        Mock CheckBuildJobsInWorkflowRun -ModuleName Github-Helper { $false }
+        Mock InvokeWebRequest -ModuleName Github-Helper {
+            @{
+                Content = @{ workflow_runs = @($script:responses.Dequeue()) } | ConvertTo-Json -Depth 10
+            }
+        }
+    }
+
+    It 'returns only the ID and SHA immediately on success and logs counts' {
+        $script:responses.Enqueue(@(@{ id = 42; head_sha = 'baseline-sha'; name = ' CI/CD'; conclusion = 'success' }))
+
+        $result = @(FindLatestSuccessfulCICDRun -repository 'test/repo' -branch 'releases/29.x' -token 'secret-token' -retention 7)
+
+        $result | Should -HaveCount 2
+        $result[0] | Should -Be 42
+        $result[1] | Should -BeExactly 'baseline-sha'
+        Should -Invoke Start-Sleep -ModuleName Github-Helper -Times 0 -Exactly
+        Should -Invoke CheckBuildJobsInWorkflowRun -ModuleName Github-Helper -Times 0 -Exactly
+        Should -Invoke InvokeWebRequest -ModuleName Github-Helper -Times 1 -Exactly -ParameterFilter {
+            $uri -like '*per_page=100&page=1&exclude_pull_requests=true&status=completed&branch=releases%2F29.x&created=%3E*%3A*%3A*'
+        }
+        Should -Invoke Write-Host -ModuleName Github-Helper -Times 1 -Exactly -ParameterFilter {
+            $Object -like '*attempt 1/3, page 1: 1 workflow runs, 1 CI/CD runs.'
+        }
+        Should -Invoke Write-Host -ModuleName Github-Helper -Times 0 -Exactly -ParameterFilter { $Object -like '*secret-token*' }
+    }
+
+    It 'retries empty listings and restarts pagination after an ineligible listing' {
+        $script:responses.Enqueue(@())
+        $script:responses.Enqueue(@(@{ id = 41; head_sha = 'failed'; name = 'CI/CD'; conclusion = 'failure' }))
+        $script:responses.Enqueue(@())
+        $script:responses.Enqueue(@(@{ id = 42; head_sha = 'baseline-sha'; name = 'CI/CD'; conclusion = 'success' }))
+
+        $result = @(FindLatestSuccessfulCICDRun -repository 'test/repo' -branch 'main' -token 'dummy' -retention 7)
+
+        $result | Should -HaveCount 2
+        $result[0] | Should -Be 42
+        $result[1] | Should -BeExactly 'baseline-sha'
+        Should -Invoke InvokeWebRequest -ModuleName Github-Helper -Times 3 -Exactly -ParameterFilter { $uri -like '*&page=1&*' }
+        Should -Invoke InvokeWebRequest -ModuleName Github-Helper -Times 1 -Exactly -ParameterFilter { $uri -like '*&page=2&*' }
+        Should -Invoke Start-Sleep -ModuleName Github-Helper -Times 1 -Exactly -ParameterFilter { $Seconds -eq 5 }
+        Should -Invoke Start-Sleep -ModuleName Github-Helper -Times 1 -Exactly -ParameterFilter { $Seconds -eq 10 }
+    }
+
+    It 'returns zero and an empty SHA after three exhausted attempts without an extra sleep' {
+        1..3 | ForEach-Object { $script:responses.Enqueue(@()) }
+
+        $result = @(FindLatestSuccessfulCICDRun -repository 'test/repo' -branch 'main' -token 'dummy' -retention 7)
+
+        $result | Should -HaveCount 2
+        $result[0] | Should -Be 0
+        $result[1] | Should -BeExactly ''
+        Should -Invoke InvokeWebRequest -ModuleName Github-Helper -Times 3 -Exactly -ParameterFilter { $uri -like '*&page=1&*' }
+        Should -Invoke Start-Sleep -ModuleName Github-Helper -Times 2 -Exactly
+    }
+
+    It 'propagates request failures after retries rather than returning a missing baseline' {
+        Mock InvokeWebRequest -ModuleName Github-Helper { throw 'Request failed' }
+
+        { FindLatestSuccessfulCICDRun -repository 'test/repo' -branch 'main' -token 'dummy' -retention 7 } | Should -Throw 'Request failed'
+
+        Should -Invoke InvokeWebRequest -ModuleName Github-Helper -Times 3 -Exactly
+        Should -Invoke Start-Sleep -ModuleName Github-Helper -Times 2 -Exactly
+    }
+
+    It 'paginates past unrelated and cancelled runs and accepts successful build jobs in a failed run' {
+        $script:responses.Enqueue(@(
+            @{ id = 45; head_sha = 'unrelated'; name = 'Other'; conclusion = 'success' }
+            @{ id = 44; head_sha = 'cancelled'; name = ' CI/CD'; conclusion = 'cancelled' }
+            @{ id = 43; head_sha = 'failed'; name = 'CI/CD'; conclusion = 'failure' }
+        ))
+        $script:responses.Enqueue(@(@{ id = 42; head_sha = 'baseline-sha'; name = ' CI/CD '; conclusion = 'failure' }))
+        Mock CheckBuildJobsInWorkflowRun -ModuleName Github-Helper { $true } -ParameterFilter { $workflowRunId -eq '42' }
+
+        $result = @(FindLatestSuccessfulCICDRun -repository 'test/repo' -branch 'main' -token 'dummy' -retention 7)
+
+        $result | Should -HaveCount 2
+        $result[0] | Should -Be 42
+        $result[1] | Should -BeExactly 'baseline-sha'
+        Should -Invoke InvokeWebRequest -ModuleName Github-Helper -Times 1 -Exactly -ParameterFilter { $uri -like '*&page=2&*' }
+        Should -Invoke CheckBuildJobsInWorkflowRun -ModuleName Github-Helper -Times 2 -Exactly
+        Should -Invoke CheckBuildJobsInWorkflowRun -ModuleName Github-Helper -Times 0 -Exactly -ParameterFilter { $workflowRunId -in @('44', '45') }
+        Should -Invoke Start-Sleep -ModuleName Github-Helper -Times 0 -Exactly
+    }
+
+    It 'uses the specified api_url instead of GITHUB_API_URL for runs and jobs (e.g. local development environment)' {
+        $originalApiUrl = $ENV:GITHUB_API_URL
+        try {
+            Remove-Item Env:GITHUB_API_URL -ErrorAction SilentlyContinue
+            $script:responses.Enqueue(@(@{ id = 42; head_sha = 'baseline-sha'; name = 'CI/CD'; conclusion = 'failure' }))
+            Mock CheckBuildJobsInWorkflowRun -ModuleName Github-Helper { $true }
+
+            $result = @(FindLatestSuccessfulCICDRun -repository 'test/repo' -branch 'main' -token 'dummy' -retention 7 -api_url 'https://api.contoso.ghe.com')
+
+            $result[0] | Should -Be 42
+            Should -Invoke InvokeWebRequest -ModuleName Github-Helper -Times 1 -Exactly -ParameterFilter { $uri -like 'https://api.contoso.ghe.com/repos/test/repo/actions/runs?*' }
+            Should -Invoke CheckBuildJobsInWorkflowRun -ModuleName Github-Helper -Times 1 -Exactly -ParameterFilter { $api_url -eq 'https://api.contoso.ghe.com' }
+        }
+        finally {
+            $ENV:GITHUB_API_URL = $originalApiUrl
+        }
+    }
+}
+
+Describe "CheckBuildJobsInWorkflowRun" {
+    It 'uses the specified api_url instead of GITHUB_API_URL' {
+        $originalApiUrl = $ENV:GITHUB_API_URL
+        try {
+            Remove-Item Env:GITHUB_API_URL -ErrorAction SilentlyContinue
+            Mock Write-Host -ModuleName Github-Helper {}
+            Mock InvokeWebRequest -ModuleName Github-Helper {
+                if ($uri -like '*&page=1') { @{ Content = '{"jobs":[{"name":"Build Project1","conclusion":"success"}]}' } }
+                else { @{ Content = '{"jobs":[]}' } }
+            }
+
+            CheckBuildJobsInWorkflowRun -headers @{} -repository 'test/repo' -workflowRunId '42' -api_url 'https://api.contoso.ghe.com' | Should -BeTrue
+
+            Should -Invoke InvokeWebRequest -ModuleName Github-Helper -Times 2 -Exactly -ParameterFilter { $uri -like 'https://api.contoso.ghe.com/repos/test/repo/actions/runs/42/jobs?*' }
+        }
+        finally {
+            $ENV:GITHUB_API_URL = $originalApiUrl
+        }
+    }
+}
+
+Describe "GetGitHubAppAuthToken" {
+    BeforeEach {
+        $script:installationResponses = [System.Collections.Queue]::new()
+        $script:tokenResponses = [System.Collections.Queue]::new()
+        Mock Start-Sleep -ModuleName Github-Helper {}
+        Mock Write-Host -ModuleName Github-Helper {}
+        Mock Write-Warning -ModuleName Github-Helper {}
+        Mock GenerateJwtForTokenRequest -ModuleName Github-Helper { 'jwt' }
+        Mock Invoke-RestMethod -ModuleName Github-Helper -ParameterFilter { $Method -eq 'GET' } {
+            $response = $script:installationResponses.Dequeue()
+            if ($response -is [System.Exception]) { throw $response }
+            $response
+        }
+        Mock Invoke-RestMethod -ModuleName Github-Helper -ParameterFilter { $Method -eq 'POST' } {
+            $response = $script:tokenResponses.Dequeue()
+            if ($response -is [System.Exception]) { throw $response }
+            $response
+        }
+    }
+
+    It 'retries a transient failure of the installation lookup' {
+        $script:installationResponses.Enqueue([System.Exception]::new('Response status code does not indicate success: 404 (Not Found).'))
+        $script:installationResponses.Enqueue(@{ access_tokens_url = 'https://api.github.com/app/installations/1/access_tokens' })
+        $script:tokenResponses.Enqueue(@{ token = 'installation-token' })
+
+        GetGitHubAppAuthToken -gitHubAppClientId 'clientId' -privateKey 'key' -api_url 'https://api.github.com' -repository 'test/repo' | Should -BeExactly 'installation-token'
+
+        Should -Invoke Invoke-RestMethod -ModuleName Github-Helper -Times 2 -Exactly -ParameterFilter { $Method -eq 'GET' -and $Uri -eq 'https://api.github.com/repos/test/repo/installation' }
+        Should -Invoke Invoke-RestMethod -ModuleName Github-Helper -Times 1 -Exactly -ParameterFilter { $Method -eq 'POST' }
+        Should -Invoke Start-Sleep -ModuleName Github-Helper -Times 1 -Exactly
+    }
+
+    It 'retries a transient failure of the token request' {
+        $script:installationResponses.Enqueue(@{ access_tokens_url = 'https://api.github.com/app/installations/1/access_tokens' })
+        $script:tokenResponses.Enqueue([System.Exception]::new('Response status code does not indicate success: 502 (Bad Gateway).'))
+        $script:tokenResponses.Enqueue(@{ token = 'installation-token' })
+
+        GetGitHubAppAuthToken -gitHubAppClientId 'clientId' -privateKey 'key' -api_url 'https://api.github.com' -repository 'test/repo' | Should -BeExactly 'installation-token'
+
+        Should -Invoke Invoke-RestMethod -ModuleName Github-Helper -Times 1 -Exactly -ParameterFilter { $Method -eq 'GET' }
+        Should -Invoke Invoke-RestMethod -ModuleName Github-Helper -Times 2 -Exactly -ParameterFilter { $Method -eq 'POST' -and $Uri -eq 'https://api.github.com/app/installations/1/access_tokens' }
+    }
+
+    It 'propagates the installation lookup failure after three attempts' {
+        1..3 | ForEach-Object { $script:installationResponses.Enqueue([System.Exception]::new('Response status code does not indicate success: 404 (Not Found).')) }
+
+        { GetGitHubAppAuthToken -gitHubAppClientId 'clientId' -privateKey 'key' -api_url 'https://api.github.com' -repository 'test/repo' } | Should -Throw '*404 (Not Found)*'
+
+        Should -Invoke Invoke-RestMethod -ModuleName Github-Helper -Times 3 -Exactly -ParameterFilter { $Method -eq 'GET' }
+        Should -Invoke Invoke-RestMethod -ModuleName Github-Helper -Times 0 -Exactly -ParameterFilter { $Method -eq 'POST' }
+        Should -Invoke Start-Sleep -ModuleName Github-Helper -Times 2 -Exactly
+    }
+}
+
 Describe "GitHub-Helper Tests" {
     BeforeAll {
         . (Join-Path $PSScriptRoot '../Actions/AL-Go-Helper.ps1')

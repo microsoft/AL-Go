@@ -327,6 +327,10 @@ Write-Host "Post-compile: $($appFiles.Count) apps"
     }
 
     Describe 'Update-AppJsonProperties' {
+        BeforeAll {
+            . (Join-Path $PSScriptRoot '../Actions/AL-Go-Helper.ps1' -Resolve)
+        }
+
         It 'Updates version with MajorMinorVersion, BuildNumber and RevisionNumber' {
             $projectPath = New-ALGoTestProject -BaseFolder $TestDrive -AppFolders @(
                 @{ Name = "MyApp"; Id = "11111111-1111-1111-1111-111111111111"; Version = "1.0.0.0" }
@@ -351,16 +355,47 @@ Write-Host "Post-compile: $($appFiles.Count) apps"
             $updatedAppJson.version | Should -Be '1.0.200.75'
         }
 
-        It 'Updates only RevisionNumber when BuildNumber is 0' {
+        It 'Updates only RevisionNumber when BuildNumber is omitted' {
             $projectPath = New-ALGoTestProject -BaseFolder $TestDrive -AppFolders @(
-                @{ Name = "MyApp3"; Id = "33333333-3333-3333-3333-333333333333"; Version = "1.0.0.0" }
+                @{ Name = "MyApp3"; Id = "33333333-3333-3333-3333-333333333333"; Version = "1.0.42.0" }
             )
             $appFolder = Join-Path $projectPath "MyApp3"
 
             Update-AppJsonProperties -Folders @($appFolder) -RevisionNumber 99
 
             $updatedAppJson = Get-Content -Path (Join-Path $appFolder 'app.json') | ConvertFrom-Json
-            $updatedAppJson.version | Should -Be '1.0.0.99'
+            $updatedAppJson.version | Should -Be '1.0.42.99'
+        }
+
+        It 'Applies versioning strategy <Strategy> with build number <BuildNumber>' -TestCases @(
+            @{ Strategy = 3; BuildNumber = -1; ExpectedAppVersion = '1.2.42.99'; ExpectedTestVersion = '2.3.17.99' }
+            @{ Strategy = 0; BuildNumber = 0; ExpectedAppVersion = '1.2.0.99'; ExpectedTestVersion = '2.3.0.99' }
+        ) {
+            param($Strategy, $BuildNumber, $ExpectedAppVersion, $ExpectedTestVersion)
+
+            $projectPath = New-ALGoTestProject -BaseFolder $TestDrive `
+                -AppFolders @(
+                    @{ Name = "VersionedApp"; Version = "1.2.42.5" }
+                ) `
+                -TestFolders @(
+                    @{ Name = "VersionedApp.Test"; Version = "2.3.17.8" }
+                )
+            $appFolder = Join-Path $projectPath "VersionedApp"
+            $testFolder = Join-Path $projectPath "VersionedApp.Test"
+            $versionNumber = Get-VersionNumber -Settings @{
+                versioningStrategy = $Strategy
+                appBuild = $BuildNumber
+                appRevision = 99
+            }
+
+            Update-AppJsonProperties -Folders @($appFolder, $testFolder) `
+                -MajorMinorVersion $versionNumber.MajorMinorVersion `
+                -BuildNumber $versionNumber.BuildNumber -RevisionNumber $versionNumber.RevisionNumber
+
+            $appJson = Get-Content -Path (Join-Path $appFolder 'app.json') -Encoding UTF8 | ConvertFrom-Json | ConvertTo-HashTable -recurse
+            $testJson = Get-Content -Path (Join-Path $testFolder 'app.json') -Encoding UTF8 | ConvertFrom-Json | ConvertTo-HashTable -recurse
+            $appJson.version | Should -Be $ExpectedAppVersion
+            $testJson.version | Should -Be $ExpectedTestVersion
         }
 
         It 'Updates multiple app folders in a project' {
@@ -1300,6 +1335,116 @@ Write-Host "Post-compile: $($appFiles.Count) apps"
                 CompileAppsInWorkspace -ALToolPath 'altool.exe' -WorkspaceFile $wsFile -MaxCpuCount 1 -OutFolder $outDir -PackageCachePath $outDir
 
                 $script:capturedArguments | Should -Contain '--logdirectory'
+            }
+        }
+
+        It 'Includes --errorlogdirectory when ErrorLogDirectory is set and the compiler supports it' {
+            InModuleScope CompileFromWorkspace {
+                $script:capturedArguments = @()
+                $wsFile = Join-Path $TestDrive 'test.code-workspace'
+                Set-Content -Path $wsFile -Value '{}'
+                $outDir = Join-Path $TestDrive 'out-args-errorlog1'
+                New-Item -Path $outDir -ItemType Directory -Force | Out-Null
+                $errorLogDir = Join-Path $TestDrive 'ErrorLogs'
+                Mock RunAndCheck {
+                    $script:capturedArguments = $args
+                }
+                Mock Copy-CompiledAppsToOutput { return @() }
+                # Simulate a compiler that advertises the --errorlogdirectory option in its help
+                Mock Test-ALToolWorkspaceCompileSupportsOption { return $true }
+
+                CompileAppsInWorkspace -ALToolPath 'altool.exe' -WorkspaceFile $wsFile -MaxCpuCount 1 -OutFolder $outDir -PackageCachePath $outDir -ErrorLogDirectory $errorLogDir
+
+                $script:capturedArguments | Should -Contain '--errorlogdirectory'
+                $script:capturedArguments | Should -Contain $errorLogDir
+            }
+        }
+
+        It 'Omits --errorlogdirectory and warns when the compiler does not support it' {
+            InModuleScope CompileFromWorkspace {
+                $script:capturedArguments = @()
+                $wsFile = Join-Path $TestDrive 'test.code-workspace'
+                Set-Content -Path $wsFile -Value '{}'
+                $outDir = Join-Path $TestDrive 'out-args-errorlog2'
+                New-Item -Path $outDir -ItemType Directory -Force | Out-Null
+                $errorLogDir = Join-Path $TestDrive 'ErrorLogs'
+                Mock RunAndCheck {
+                    $script:capturedArguments = $args
+                }
+                Mock Copy-CompiledAppsToOutput { return @() }
+                Mock OutputWarning {}
+                # Simulate a compiler whose help does not mention the option
+                Mock Test-ALToolWorkspaceCompileSupportsOption { return $false }
+
+                CompileAppsInWorkspace -ALToolPath 'altool.exe' -WorkspaceFile $wsFile -MaxCpuCount 1 -OutFolder $outDir -PackageCachePath $outDir -ErrorLogDirectory $errorLogDir
+
+                $script:capturedArguments | Should -Not -Contain '--errorlogdirectory'
+                Should -Invoke OutputWarning -Times 1
+            }
+        }
+
+        It 'Omits --errorlogdirectory when ErrorLogDirectory is not set' {
+            InModuleScope CompileFromWorkspace {
+                $script:capturedArguments = @()
+                $wsFile = Join-Path $TestDrive 'test.code-workspace'
+                Set-Content -Path $wsFile -Value '{}'
+                $outDir = Join-Path $TestDrive 'out-args-errorlog3'
+                New-Item -Path $outDir -ItemType Directory -Force | Out-Null
+                Mock RunAndCheck {
+                    $script:capturedArguments = $args
+                }
+                Mock Copy-CompiledAppsToOutput { return @() }
+
+                CompileAppsInWorkspace -ALToolPath 'altool.exe' -WorkspaceFile $wsFile -MaxCpuCount 1 -OutFolder $outDir -PackageCachePath $outDir
+
+                $script:capturedArguments | Should -Not -Contain '--errorlogdirectory'
+            }
+        }
+    }
+
+    Describe 'Test-ALToolWorkspaceCompileSupportsOption' {
+        BeforeAll {
+            # The probe invokes '& $ALToolPath workspace compile --help'. We stand in a fake altool as a
+            # .ps1 script (invoked via the call operator on both PS5 and PS7) whose output and exit code we
+            # control per test, so the real help-matching and exit-code handling are exercised - not mocked.
+            $script:fakeAltool = Join-Path $TestDrive "fake-altool.ps1"
+        }
+
+        It 'Returns true when the option appears in the help output and the probe succeeds' {
+            Set-Content -Path $script:fakeAltool -Value @'
+Write-Output "Usage: altool workspace compile [options]"
+Write-Output "  --errorlogdirectory <dir>   Write diagnostics to <dir>"
+exit 0
+'@
+            InModuleScope CompileFromWorkspace -Parameters @{ altool = $script:fakeAltool } {
+                param($altool)
+                Test-ALToolWorkspaceCompileSupportsOption -ALToolPath $altool -Option 'errorlogdirectory' | Should -BeTrue
+            }
+        }
+
+        It 'Returns false when the option is absent from the help output' {
+            Set-Content -Path $script:fakeAltool -Value @'
+Write-Output "Usage: altool workspace compile [options]"
+Write-Output "  --outfolder <dir>   Output folder"
+exit 0
+'@
+            InModuleScope CompileFromWorkspace -Parameters @{ altool = $script:fakeAltool } {
+                param($altool)
+                Test-ALToolWorkspaceCompileSupportsOption -ALToolPath $altool -Option 'errorlogdirectory' | Should -BeFalse
+            }
+        }
+
+        It 'Returns false when the probe fails (non-zero exit) even if the output contains the option' {
+            # An older altool may emit usage text mentioning the option while still failing. A non-zero exit
+            # must win so the caller falls back to warn-and-skip rather than passing an unsupported argument.
+            Set-Content -Path $script:fakeAltool -Value @'
+Write-Output "error: unknown command 'workspace'"
+Write-Output "did you mean --errorlogdirectory?"
+exit 1
+'@
+            InModuleScope CompileFromWorkspace -Parameters @{ altool = $script:fakeAltool } {
+                param($altool)
+                Test-ALToolWorkspaceCompileSupportsOption -ALToolPath $altool -Option 'errorlogdirectory' | Should -BeFalse
             }
         }
     }
