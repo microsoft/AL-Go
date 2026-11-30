@@ -15,6 +15,8 @@ Optional `DeployTo<environment>.unpublishOldVersions` (default `false`) cleans o
 
 For custom Admin services, use the repository setting `adminCenterApi` with `baseUrl` and `applicationFamily`; Automation keeps its BCH configuration. These settings are validated only for PTE work, including PTE dependencies, not pure Dev deployment. See [target configuration and authentication](../../Workshop/ContinuousDeployment.md#custom-deployment-targets).
 
+`adminCenterApi.operationTimeoutMinutes` defaults to `30` and limits polling per app after its native upload completes. `0` disables this elapsed deadline; a negative integer produces a warning and is treated as `0`. Workflow/job timeouts, individual request timeouts and consecutive transient status-read retries still apply. A timeout does not cancel the server operation or replay the upload, and remaining apps are not deployed. Automation publishing is unchanged.
+
 ## INPUT
 
 ### ENV variables

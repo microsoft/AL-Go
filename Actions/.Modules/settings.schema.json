@@ -7,7 +7,8 @@
             "type": "object",
             "default": {
                 "baseUrl": "https://api.businesscentral.dynamics.com",
-                "applicationFamily": "BusinessCentral"
+                "applicationFamily": "BusinessCentral",
+                "operationTimeoutMinutes": 30
             },
             "description": "Optional repository target for native Admin Center reads, PTE publishing and polling in the standard Deploy action in both templates (CI/CD and Publish To Environment). Independent of BcContainerHelper configuration. Does not change Automation, AppSource or web-client configuration. See https://aka.ms/ALGoSettings#adminCenterApi",
             "properties": {
@@ -23,6 +24,11 @@
                     "pattern": "\\S",
                     "default": "BusinessCentral",
                     "description": "Application family used by Admin Center installed-app reads, PTE publishing and operation polling. Never inferred from baseUrl. Automation URLs do not contain a family segment."
+                },
+                "operationTimeoutMinutes": {
+                    "type": "integer",
+                    "default": 30,
+                    "description": "Per-app elapsed polling timeout in minutes after a native PTE upload completes, in CI/CD and Publish To Environment in both templates. 0 disables this deadline; a negative integer emits a warning and is treated as 0. Workflow/job timeouts still apply. Does not change upload/request timeouts or consecutive transient status-read retries. Does not affect Automation publishing."
                 }
             }
         },

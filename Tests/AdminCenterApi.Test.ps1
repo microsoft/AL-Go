@@ -542,6 +542,40 @@ Describe 'AL-Go Admin Center API helpers' {
             $target = Get-DeploymentTarget -settings @{ adminCenterApi = [ordered]@{ applicationFamily = 'CustomFamily' } }
             $target.apiBaseUrl | Should -Be 'https://api.businesscentral.dynamics.com'
             $target.applicationFamily | Should -Be CustomFamily
+            $target.operationTimeoutMinutes | Should -Be 30
+        }
+
+        It 'Rejects invalid operation timeout <value>' -TestCases @(
+            @{ value = 1.5 }, @{ value = '30' }, @{ value = $null }, @{ value = $true }
+        ) {
+            param($value)
+            $settings = @{ adminCenterApi = @{ operationTimeoutMinutes = $value } }
+            { Get-DeploymentTarget -settings $settings } | Should -Throw '*operationTimeoutMinutes must be an integer*'
+        }
+
+        It 'Warns once and normalizes a negative operation timeout without changing the configured target' {
+            Mock OutputWarning { }
+            $settings = @{ adminCenterApi = @{
+                baseUrl = 'https://custom.test'; applicationFamily = 'CustomFamily'; operationTimeoutMinutes = -1
+            } }
+
+            Initialize-AdminCenterAuthContext -authContext @{} -settings $settings
+
+            $script:adminCenterTarget.operationTimeoutMinutes | Should -Be 0
+            $script:adminCenterTarget.apiBaseUrl | Should -Be 'https://custom.test'
+            $script:adminCenterTarget.applicationFamily | Should -Be 'CustomFamily'
+            $settings.adminCenterApi.operationTimeoutMinutes | Should -Be -1
+            Assert-MockCalled OutputWarning -Exactly 1 -ParameterFilter { $message -like '*operationTimeoutMinutes*negative*using 0*' }
+        }
+
+        It 'Accepts integer operation timeout <value> without coercion' -TestCases @(
+            @{ value = 0 }, @{ value = 240 }, @{ value = [long]2147483648 }
+        ) {
+            param($value)
+            Mock OutputWarning { }
+            $target = Get-DeploymentTarget -settings @{ adminCenterApi = @{ operationTimeoutMinutes = $value } }
+            $target.operationTimeoutMinutes | Should -Be $value
+            Assert-MockCalled OutputWarning -Times 0
         }
     }
 

@@ -15,7 +15,8 @@ $script:adminCenterTarget = $null
     .PARAMETER authContext
         Dedicated Admin authentication context supplied by the caller, not the original BCH context.
     .PARAMETER settings
-        AL-Go settings containing the native API root and application family.
+        AL-Go settings containing the native API root, application family and operation timeout.
+        Negative integer timeouts produce a warning and disable the overall operation deadline.
     .PARAMETER preserveScopes
         Preserve explicitly supplied AUTHCONTEXT scopes or resource instead of using the native root.
 #>
@@ -39,7 +40,7 @@ function Initialize-AdminCenterAuthContext {
 
 <#
     .SYNOPSIS
-        Resolve the repository's native Admin Center API root and application family.
+        Resolve the repository's native Admin Center target and operation timeout.
     .PARAMETER settings
         AL-Go repository settings.
 #>
@@ -72,7 +73,22 @@ function Get-DeploymentTarget {
             throw 'adminCenterApi.applicationFamily must be a nonempty string.'
         }
     }
-    return @{ apiBaseUrl = $apiBaseUrl.TrimEnd('/'); applicationFamily = $applicationFamily }
+    $operationTimeoutMinutes = 30
+    if ($adminCenterApi.Contains('operationTimeoutMinutes')) {
+        $operationTimeoutMinutes = $adminCenterApi['operationTimeoutMinutes']
+        if ($operationTimeoutMinutes -isnot [int] -and $operationTimeoutMinutes -isnot [long]) {
+            throw 'adminCenterApi.operationTimeoutMinutes must be an integer.'
+        }
+        if ($operationTimeoutMinutes -lt 0) {
+            OutputWarning -message 'adminCenterApi.operationTimeoutMinutes is negative; using 0 (no overall operation polling deadline). Workflow/job timeouts still apply.'
+            $operationTimeoutMinutes = 0
+        }
+    }
+    return @{
+        apiBaseUrl = $apiBaseUrl.TrimEnd('/')
+        applicationFamily = $applicationFamily
+        operationTimeoutMinutes = $operationTimeoutMinutes
+    }
 }
 
 <#
@@ -365,9 +381,7 @@ function GetPTEApplicationVersion {
     .PARAMETER appId
         Expected app ID from the package.
     .PARAMETER timeoutSeconds
-        Maximum elapsed polling time. Defaults to 30 minutes.
-    .PARAMETER maxStatusRequests
-        Maximum number of status requests. Defaults to 360.
+        Maximum elapsed polling time after upload. Defaults to 30 minutes; 0 disables this deadline.
     .PARAMETER pollIntervalSeconds
         Delay between status requests. Defaults to 30 seconds, capped by the remaining timeout.
 #>
@@ -376,10 +390,8 @@ function WaitPTEOperation {
         [string] $environment,
         $operation,
         [string] $appId,
-        [ValidateRange(1, 1800)]
-        [int] $timeoutSeconds = 1800,
-        [ValidateRange(1, 360)]
-        [int] $maxStatusRequests = 360,
+        [ValidateRange(0, [double]::MaxValue)]
+        [double] $timeoutSeconds = 1800,
         [ValidateRange(0, 30)]
         [int] $pollIntervalSeconds = 30
     )
@@ -391,7 +403,6 @@ function WaitPTEOperation {
     $operationId = [string]$operation['id']
     $timer = [System.Diagnostics.Stopwatch]::StartNew()
     $transientErrors = 0
-    $requests = 0
     while ($true) {
         if ($operation -isnot [hashtable] -or $operation['id'] -ne $operationId -or
             ($operation.ContainsKey('appId') -and $operation['appId'] -ne $appId)) {
@@ -412,15 +423,20 @@ function WaitPTEOperation {
                 throw "PTE operation $operationId for app $appId did not succeed ($status). $serviceError"
             }
         }
-        if ($requests -ge $maxStatusRequests -or $timer.Elapsed.TotalSeconds -ge $timeoutSeconds) {
+        if ($timeoutSeconds -gt 0 -and $timer.Elapsed.TotalSeconds -ge $timeoutSeconds) {
             break
         }
-        $sleepSeconds = [Math]::Min($pollIntervalSeconds, [Math]::Max(0, $timeoutSeconds - $timer.Elapsed.TotalSeconds))
+        $sleepSeconds = $pollIntervalSeconds
+        if ($timeoutSeconds -gt 0) {
+            $sleepSeconds = [Math]::Min($pollIntervalSeconds, [Math]::Max(0, $timeoutSeconds - $timer.Elapsed.TotalSeconds))
+        }
         Start-Sleep -Milliseconds ([int][Math]::Ceiling($sleepSeconds * 1000))
-        if ($timer.Elapsed.TotalSeconds -ge $timeoutSeconds) { break }
-        $requests++
+        if ($timeoutSeconds -gt 0 -and $timer.Elapsed.TotalSeconds -ge $timeoutSeconds) { break }
         try {
-            $requestTimeout = [int][Math]::Max(1, [Math]::Min(30, [Math]::Ceiling($timeoutSeconds - $timer.Elapsed.TotalSeconds)))
+            $requestTimeout = 30
+            if ($timeoutSeconds -gt 0) {
+                $requestTimeout = [int][Math]::Max(1, [Math]::Min(30, [Math]::Ceiling($timeoutSeconds - $timer.Elapsed.TotalSeconds)))
+            }
             $operation = Get-AdminCenterAppOperation -environment $environment `
                 -appId $appId -operationId $operationId -timeoutSeconds $requestTimeout
             $operation = $operation | ConvertTo-HashTable -recurse
@@ -433,14 +449,16 @@ function WaitPTEOperation {
             }
             $transient = $_.Exception.Data['AdminCenterRequestStarted'] -ne $false -and ($statusCode -in 408,429,500,502,503,504 -or
                 (!$statusCode -and ($_.Exception -is [System.Net.WebException] -or
-                    $_.Exception -is [System.Net.Http.HttpRequestException] -or $_.Exception -is [System.TimeoutException])))
+                    $_.Exception -is [System.Net.Http.HttpRequestException] -or $_.Exception -is [System.TimeoutException] -or
+                    ($_.Exception -is [System.Threading.Tasks.TaskCanceledException] -and
+                        $_.Exception.InnerException -is [System.TimeoutException]))))
             if (!$transient -or ++$transientErrors -gt 5) {
                 throw "Unable to read PTE operation $operationId for app ${appId}: $_"
             }
             OutputWarning -message "Transient error reading PTE operation ${operationId}: $_. Retrying the status request."
         }
     }
-    throw "Timed out waiting for PTE operation $operationId for app $appId after $timeoutSeconds seconds or $maxStatusRequests status requests. The upload will not be replayed."
+    throw "Timed out waiting for PTE operation $operationId for app $appId after $timeoutSeconds seconds. The upload will not be replayed."
 }
 
 <#
@@ -449,7 +467,7 @@ function WaitPTEOperation {
     .DESCRIPTION
         Requires BC 29 or later. Expands packages, excludes runtime packages and orders dependencies.
         Skips same or newer installed versions, and waits for each exact install operation before continuing.
-        Uses the initialized Admin authentication context and target.
+        Uses the initialized Admin authentication context, target and per-app operation timeout.
         Requires BcContainerHelper package and authentication helpers to be loaded by the caller.
     .PARAMETER environment
         Target Business Central environment name.
@@ -488,7 +506,8 @@ function Install-AdminCenterPTEApps {
             }
             Write-Host "Publishing and installing $($appJson.name) v$appVersion"
             $operation = Install-AdminCenterPTEApp -environment $environment -appFile $appFile -syncMode $syncMode
-            WaitPTEOperation -environment $environment -operation $operation -appId $appJson.id
+            WaitPTEOperation -environment $environment -operation $operation -appId $appJson.id `
+                -timeoutSeconds ([double]$script:adminCenterTarget.operationTimeoutMinutes * 60)
             Write-Host "Successfully installed $($appJson.name) v$appVersion"
         }
     }

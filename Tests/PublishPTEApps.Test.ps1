@@ -644,12 +644,34 @@ InModuleScope AdminCenterApi {
 
         Context 'Native batch preparation and installation' {
             BeforeEach {
+                Initialize-AdminCenterAuthContext -authContext @{}
                 Mock NewTemporaryFolder { return 'test-app-folder' }
                 Mock Copy-AppFilesToFolder { return @('App.app') }
                 Mock Sort-AppFilesByDependencies { return @('App.app') }
                 Mock Remove-Item { }
                 Mock Get-AppJsonFromAppFile { return @{ id = 'app-1'; name = 'App'; version = '2.0.0.0' } }
                 Mock WaitPTEOperation { }
+            }
+            It 'Passes the retained per-app timeout <minutes> to each operation wait' -TestCases @(
+                @{ minutes = -1; seconds = 0 }, @{ minutes = 0; seconds = 0 }, @{ minutes = 30; seconds = 1800 },
+                @{ minutes = 240; seconds = 14400 }
+            ) {
+                param($minutes, $seconds)
+                $script:expectedTimeoutSeconds = $seconds
+                $settings = @{ adminCenterApi = @{ operationTimeoutMinutes = $minutes } }
+                Initialize-AdminCenterAuthContext -authContext @{} -settings $settings
+                $settings.adminCenterApi.operationTimeoutMinutes = 1
+                Mock Sort-AppFilesByDependencies { return @('First.app', 'Second.app') }
+
+                Install-AdminCenterPTEApps -environment Sandbox -appFiles @('Apps.zip')
+
+                Assert-MockCalled WaitPTEOperation -Exactly 2 -ParameterFilter { $timeoutSeconds -eq $script:expectedTimeoutSeconds }
+                if ($minutes -lt 0) {
+                    Assert-MockCalled OutputWarning -Exactly 1 -ParameterFilter { $message -like '*operationTimeoutMinutes*negative*' }
+                }
+                else {
+                    Assert-MockCalled OutputWarning -Times 0
+                }
             }
             It 'Rejects targets below BC 29 before package preparation or upload' {
                 $script:application.versionMajor = 28
@@ -1208,20 +1230,58 @@ InModuleScope AdminCenterApi {
                 Assert-MockCalled OutputWarning -Times 0
             }
 
-            It 'Bounds status attempts even when the operation remains scheduled' {
-                Mock Get-AdminCenterAppOperation { return [PSCustomObject]@{ id = 'operation / 1'; status = 'scheduled' } }
+            It 'Retries a wrapped PS7 request timeout and then completes' {
+                $script:reads = 0
+                Mock Get-AdminCenterAppOperation {
+                    $script:reads++
+                    if ($script:reads -eq 1) {
+                        $exception = [System.Threading.Tasks.TaskCanceledException]::new('Request timed out', [System.TimeoutException]::new())
+                        $exception.Data['AdminCenterRequestStarted'] = $true
+                        throw $exception
+                    }
+                    return [PSCustomObject]@{ id = 'operation / 1'; status = 'succeeded' }
+                }
 
-                { WaitPTEOperation -environment Sandbox -operation $script:operation -appId 'app-1' -maxStatusRequests 2 } | Should -Throw '*Timed out*2 status requests*'
+                WaitPTEOperation -environment Sandbox -operation $script:operation -appId 'app-1'
 
                 Assert-MockCalled Get-AdminCenterAppOperation -Exactly 2
+                Assert-MockCalled OutputWarning -Exactly 1
             }
 
-            It 'Limits the default immediate polling to 360 status requests' {
-                Mock Get-AdminCenterAppOperation { return [PSCustomObject]@{ id = 'operation / 1'; status = 'running' } }
+            It 'Does not retry <kind>' -TestCases @(
+                @{ kind = 'explicit cancellation'; wrapped = $false; requestStarted = $true },
+                @{ kind = 'pre-request wrapped timeout'; wrapped = $true; requestStarted = $false }
+            ) {
+                param($wrapped, $requestStarted)
+                $script:pollException = if ($wrapped) {
+                    [System.Threading.Tasks.TaskCanceledException]::new('Renewal failed', [System.TimeoutException]::new())
+                }
+                else { [System.Threading.Tasks.TaskCanceledException]::new('Canceled') }
+                $script:pollException.Data['AdminCenterRequestStarted'] = $requestStarted
+                Mock Get-AdminCenterAppOperation { throw $script:pollException }
 
-                { WaitPTEOperation -environment Sandbox -operation $script:operation -appId 'app-1' } | Should -Throw '*Timed out*1800 seconds or 360 status requests*'
+                { WaitPTEOperation -environment Sandbox -operation $script:operation -appId 'app-1' } |
+                    Should -Throw '*Unable to read PTE operation*'
 
-                Assert-MockCalled Get-AdminCenterAppOperation -Exactly 360
+                Assert-MockCalled Get-AdminCenterAppOperation -Exactly 1
+                Assert-MockCalled OutputWarning -Times 0
+            }
+
+            It 'Completes beyond 360 status reads with timeout <seconds>' -TestCases @(
+                @{ seconds = 0 }, @{ seconds = 14400 }
+            ) {
+                param($seconds)
+                $script:reads = 0
+                Mock Get-AdminCenterAppOperation {
+                    $script:reads++
+                    $status = if ($script:reads -gt 360) { 'succeeded' } else { 'scheduled' }
+                    return [PSCustomObject]@{ id = 'operation / 1'; status = $status }
+                }
+
+                WaitPTEOperation -environment Sandbox -operation $script:operation -appId 'app-1' -timeoutSeconds $seconds
+
+                Assert-MockCalled Get-AdminCenterAppOperation -Exactly 361 -ParameterFilter { $timeoutSeconds -eq 30 }
+                Assert-MockCalled Start-Sleep -Exactly 361 -ParameterFilter { $Milliseconds -eq 30000 }
             }
 
             It 'Honors the elapsed timeout before another status request' {

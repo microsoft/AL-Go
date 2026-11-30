@@ -325,6 +325,7 @@ function GetDefaultSettings
         "adminCenterApi"                                = [ordered]@{
             "baseUrl"                                   = "https://api.businesscentral.dynamics.com"
             "applicationFamily"                         = "BusinessCentral"
+            "operationTimeoutMinutes"                   = 30
         }
         "bcptThresholds"                                = [ordered]@{
             "DurationWarning"                           = 10

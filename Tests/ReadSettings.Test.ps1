@@ -39,6 +39,10 @@ InModuleScope ReadSettings { # Allows testing of private functions
                 $settingsSchema.properties.adminCenterApi.properties[$name].default | Should -Be $defaults.adminCenterApi[$name]
                 $settingsSchema.properties.adminCenterApi.default[$name] | Should -Be $defaults.adminCenterApi[$name]
             }
+            $defaults.adminCenterApi.operationTimeoutMinutes | Should -Be 30
+            $settingsSchema.properties.adminCenterApi.properties.operationTimeoutMinutes.type | Should -Be integer
+            $settingsSchema.properties.adminCenterApi.properties.operationTimeoutMinutes.default | Should -Be 30
+            $settingsSchema.properties.adminCenterApi.default.operationTimeoutMinutes | Should -Be 30
         }
 
         It 'Merges partial Admin targets across settings sources without losing defaults' {
@@ -53,6 +57,12 @@ InModuleScope ReadSettings { # Allows testing of private functions
 
             $settings.adminCenterApi.baseUrl | Should -Be 'https://admin.test'
             $settings.adminCenterApi.applicationFamily | Should -Be CustomFamily
+            $settings.adminCenterApi.operationTimeoutMinutes | Should -Be 30
+            MergeCustomObjectIntoOrderedDictionary -dst $settings -src ('{"adminCenterApi":{"operationTimeoutMinutes":-1}}' | ConvertFrom-Json)
+            $settings.adminCenterApi.operationTimeoutMinutes | Should -Be -1
+            MergeCustomObjectIntoOrderedDictionary -dst $settings -src ('{"adminCenterApi":{"operationTimeoutMinutes":0}}' | ConvertFrom-Json)
+            $settings.adminCenterApi.operationTimeoutMinutes | Should -Be 0
+            $settings.adminCenterApi.baseUrl | Should -Be 'https://admin.test'
         }
 
         It 'Rejects a non-object Admin target during settings merging' {
@@ -68,7 +78,10 @@ InModuleScope ReadSettings { # Allows testing of private functions
             foreach ($json in @(
                 '{"adminCenterApi":{}}',
                 '{"adminCenterApi":{"baseUrl":"https://admin.test"}}',
-                '{"adminCenterApi":{"applicationFamily":"CustomFamily"}}'
+                '{"adminCenterApi":{"applicationFamily":"CustomFamily"}}',
+                '{"adminCenterApi":{"operationTimeoutMinutes":0}}',
+                '{"adminCenterApi":{"operationTimeoutMinutes":-1}}',
+                '{"adminCenterApi":{"operationTimeoutMinutes":240}}'
             )) {
                 Test-Json -Json $json -Schema $schema | Should -BeTrue
             }
@@ -77,7 +90,9 @@ InModuleScope ReadSettings { # Allows testing of private functions
                 '{"adminCenterApi":{"baseUrl":29}}',
                 '{"adminCenterApi":{"baseUrl":"http://admin.test"}}',
                 '{"adminCenterApi":{"applicationFamily":""}}',
-                '{"adminCenterApi":{"applicationFamily":" "}}'
+                '{"adminCenterApi":{"applicationFamily":" "}}',
+                '{"adminCenterApi":{"operationTimeoutMinutes":1.5}}',
+                '{"adminCenterApi":{"operationTimeoutMinutes":"30"}}'
             )) {
                 Test-Json -Json $json -Schema $schema -ErrorAction SilentlyContinue | Should -BeFalse
             }

@@ -1,27 +1,24 @@
-### Authorization for PTE deployment on BC 29 and later
+### PTE deployment on BC 29 and later
 
-**Update your deployment authorization:** For S2S, add the `AdminCenter.ReadWrite.All` application permission, grant tenant admin consent, and register the client ID under **Authorized Microsoft Entra apps** in the Business Central administration center. See [deployment setup](Workshop/ContinuousDeployment.md#pte-deployment-authorization).
+AL-Go now uses the Admin Center API for PTE deployment on BC 29 and later. Earlier versions continue using Automation; on BC 29+, an initial authentication or authorization failure falls back to Automation with a warning.
 
-On BC 29 and later, AL-Go checks Admin Center access before publishing and selects the existing Automation API with a warning only if that check fails authentication or authorization. All PTEs in the Deploy action use the selected API; publishing failures stop deployment.
+**Update your deployment authorization:** S2S requires `AdminCenter.ReadWrite.All`, tenant admin consent and registration under **Authorized Microsoft Entra apps**. See [deployment setup](Workshop/ContinuousDeployment.md#pte-deployment-authorization).
 
-Targets below BC 29 continue through Automation after other Admin check failures when a read-only Automation lookup confirms their version. Deployment errors retain service-provided details, and missing installed-app scope metadata no longer causes a null-method error during AppSource dependency upgrades.
+Automation's PTE upload endpoint is [deprecated for removal in 2027 release wave 1](https://learn.microsoft.com/en-us/dynamics365/business-central/dev-itpro/administration/resources/dynamics_extensionupload).
 
-The Automation API's PTE upload endpoint (`extensionUpload`) is deprecated and planned for removal in 2027 release wave 1; this does not mean all Automation APIs are deprecated. See the [official deprecation notice](https://learn.microsoft.com/en-us/dynamics365/business-central/dev-itpro/administration/resources/dynamics_extensionupload).
+Admin Center deployments rely on Business Central's background cleanup of old app versions rather than `unpublishOldVersions`. See [cleanup behavior](Workshop/ContinuousDeployment.md#old-published-versions).
 
-For custom Admin services, configure repository setting `adminCenterApi` with `baseUrl` and `applicationFamily`. Automation keeps its existing BCH settings independently. See [target setup and authorization](Workshop/ContinuousDeployment.md#custom-deployment-targets).
-
-The defaults below require no configuration for ordinary deployments. An explicit empty `baseUrl` also uses the standard endpoint.
+Optional repository settings below show the defaults; ordinary deployments need no configuration. Customize the Admin service target or the per-app, post-upload wait (`30` minutes; `0` disables this limit, subject to the job timeout). See [configuration](Workshop/ContinuousDeployment.md#custom-deployment-targets).
 
 ```json
 {
   "adminCenterApi": {
     "baseUrl": "https://api.businesscentral.dynamics.com",
-    "applicationFamily": "BusinessCentral"
+    "applicationFamily": "BusinessCentral",
+    "operationTimeoutMinutes": 30
   }
 }
 ```
-
-The optional `DeployTo<environment>.unpublishOldVersions` setting (default `false`) removes older, uninstalled versions after successful Scope PTE deployment through Automation on BC 25.4+, including fallback. Administration center deployments use Business Central's background cleanup instead. See [old published versions](Workshop/ContinuousDeployment.md#old-published-versions) for details.
 
 ## v10.1
 
