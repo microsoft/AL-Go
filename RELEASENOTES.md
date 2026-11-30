@@ -1,3 +1,7 @@
+### Issues
+
+- Issue 2281 - Publish To AppSource can now optionally fall back to the artifacts from the latest successful CI/CD build when `current` is specified and the repository doesn't contain any releases. The fallback must be explicitly enabled when running the workflow.
+
 ## v10.1
 
 ### Optional draft PR build skipping
