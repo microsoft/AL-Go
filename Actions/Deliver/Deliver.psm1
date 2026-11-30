@@ -1,4 +1,5 @@
 . (Join-Path -Path $PSScriptRoot -ChildPath "../AL-Go-Helper.ps1" -Resolve)
+Import-Module (Join-Path $PSScriptRoot '..\.Modules\AlToolHelper.psm1' -Resolve) -DisableNameChecking
 
 <#
 .SYNOPSIS
@@ -80,10 +81,11 @@ function Get-AppSourceLibraryAppFile {
         [string[]] $libraryAppFiles = @()
     )
 
-    $mainAppId = [guid](Get-AppJsonFromAppFile -appFile $appFile).id
+    $alToolPath = GetAlToolPath
+    $mainAppId = [guid](Get-AlAppManifest -appFile $appFile -alToolPath $alToolPath).id
     $selectedApps = [ordered]@{}
     foreach ($libraryAppFile in $libraryAppFiles) {
-        $appJson = Get-AppJsonFromAppFile -appFile $libraryAppFile
+        $appJson = Get-AlAppManifest -appFile $libraryAppFile -alToolPath $alToolPath
         $appId = ([guid]$appJson.id).ToString()
         if ([guid]$appId -eq $mainAppId) {
             continue

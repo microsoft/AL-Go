@@ -117,13 +117,12 @@ Describe "Deliver Module - Get-ProjectsInDeliveryOrder Tests" {
 
 Describe "Deliver Module - Get-AppSourceLibraryAppFile Tests" {
     BeforeAll {
-        . (Join-Path -Path $PSScriptRoot -ChildPath "../Actions/AL-Go-Helper.ps1" -Resolve)
-        DownloadAndImportBcContainerHelper -baseFolder $([System.IO.Path]::GetTempPath())
         Import-Module (Join-Path $PSScriptRoot "../Actions/Deliver/Deliver.psm1" -Resolve) -Force -DisableNameChecking
     }
 
     BeforeEach {
-        Mock Get-AppJsonFromAppFile -ModuleName Deliver {
+        Mock GetAlToolPath -ModuleName Deliver { 'resolved-al' }
+        Mock Get-AlAppManifest -ModuleName Deliver {
             Param($appFile)
 
             switch ($appFile) {
@@ -168,6 +167,10 @@ Describe "Deliver Module - Get-AppSourceLibraryAppFile Tests" {
         $result = @(Get-AppSourceLibraryAppFile -appFile 'Main.app' -libraryAppFiles $appFiles)
 
         $result | Should -BeExactly @('X-New.app', 'A.app')
+        Should -Invoke GetAlToolPath -ModuleName Deliver -Times 1 -Exactly
+        Should -Invoke Get-AlAppManifest -ModuleName Deliver -Times 4 -Exactly -ParameterFilter {
+            $alToolPath -eq 'resolved-al'
+        }
     }
 
     It 'compares manifest versions numerically even when the package name changes' {
