@@ -3,6 +3,11 @@
 Build jobs now use job-specific container and compiler-folder names with a fresh ownership identifier per execution. Containers carry `creator=AL-Go` and `al-go.build-id` labels, and normal cleanup removes only the current job's resources. This addresses parallel-build creation/removal collisions and unrelated stopped-container removal reported in [microsoft/AL-Go#2416](https://github.com/microsoft/AL-Go/issues/2416), [microsoft/AL-Go#2453](https://github.com/microsoft/AL-Go/issues/2453), and [microsoft/AL-Go#1675](https://github.com/microsoft/AL-Go/issues/1675).
 
 RunPipeline retains shared cache maintenance through explicit cache categories, but no longer requests `all`, `exitedcontainers`, or `compilerFolders`, even with `cacheKeepDays: 0`. The default remains 3 days; zero-day shared-cache flushing can still disrupt concurrent builds. There is no automatic orphan cleanup: legacy resources and resources left by hard kills require explicit operator maintenance. Update actions and workflow system files together; older versions remain unsafe on shared hosts. See [shared-host cleanup](Scenarios/SelfHostedGitHubRunner.md#shared-host-resource-ownership-and-cleanup).
+### Issues
+
+- Issue 2405 - Fix AppSource publishing failures reporting duplicate extension IDs when multiple versions of the same dependency are included. Only the highest included version is submitted.
+
+## v10.1
 
 ### Optional draft PR build skipping
 
@@ -45,6 +50,8 @@ AL-Go for GitHub is now supported on GitHub Enterprise Edition with data residen
 AL-Go repositories can now opt in to AI-powered review of AL pull requests, with configurable models, target branches, excluded authors, and BCQuality skills and knowledge. See [Enable Copilot code review](Scenarios/Agents/CopilotCodeReview.md) for setup, organization policy requirements, and operational details.
 
 ### Issues
+
+- Issue 2443 - GitHub App token requests are now retried, so a transient error such as a 404 on the installation lookup no longer fails the workflow.
 
 - Issue 2454 - Fix separate test execution on Windows PowerShell 5.1 when an app contains multiple test codeunits, preserving each codeunit's ID and test methods.
 
