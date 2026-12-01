@@ -16,5 +16,5 @@ try {
     Remove-BuildContainer -parameters @{ containerName = (Get-BuildContainerName) }
 }
 catch {
-    Write-Host "::Warning::Pipeline Cleanup failed: $($_.Exception.Message)"
+    Write-Host "Pipeline Cleanup failed: $($_.Exception.Message)"
 }

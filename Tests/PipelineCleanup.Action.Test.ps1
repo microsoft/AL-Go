@@ -70,11 +70,11 @@ Describe "PipelineCleanup Action Tests" {
             }
         }
 
-        It 'Reports ownership or Docker failures as cleanup warnings' {
+        It 'Logs ownership or Docker failures without warning annotations or failing the job' {
             Mock Remove-BuildContainer { throw 'not owned by this build' }
             { & $cleanup } | Should -Not -Throw
             Should -Invoke Write-Host -Times 1 -ParameterFilter {
-                $Object -like '::Warning::*not owned by this build*'
+                $Object -eq 'Pipeline Cleanup failed: not owned by this build'
             }
         }
     }
