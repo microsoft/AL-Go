@@ -15,7 +15,7 @@ Describe "CheckDowngrade Action Tests" {
 
         function DownloadAndImportBcContainerHelper {}
         function New-BcAuthContext {}
-        function Get-BcInstalledExtensions { Param($bcAuthContext, $environment) }
+        function Get-BcInstalledExtensions { Param($bcAuthContext, $environment) $null = $bcAuthContext, $environment }
         function Get-AppJsonFromAppFile {}
 
         [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseDeclaredVarsMoreThanAssignments', 'deploymentEnvironmentsJson', Justification = 'False positive.')]
