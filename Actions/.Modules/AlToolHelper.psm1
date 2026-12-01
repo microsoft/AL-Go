@@ -1,9 +1,11 @@
 <#
 .SYNOPSIS
-    Provides shared AlTool installation and native process invocation for AL-Go actions.
+    Provides shared AlTool installation, package manifest reading, and native process invocation.
 #>
 
 $errorActionPreference = "Stop"; $ProgressPreference = "SilentlyContinue"; Set-StrictMode -Version 2.0
+
+. (Join-Path $PSScriptRoot '..\AL-Go-Helper.ps1' -Resolve)
 
 $alToolPackageId = "Microsoft.Dynamics.BusinessCentral.Development.Tools"
 
@@ -186,4 +188,72 @@ function GetAlToolPath {
     return $alToolPath
 }
 
-Export-ModuleMember -Function GetAlToolPath, Invoke-AlNativeCommand
+<#
+.SYNOPSIS
+    Reads an app package manifest with AlTool.
+.DESCRIPTION
+    Returns the manifest as a recursively converted hashtable with a valid app ID and version.
+    Supplies empty description and dependencies fields when absent, matching BcContainerHelper's
+    Get-AppJsonFromAppFile behavior. No BcContainerHelper installation or import is required.
+.PARAMETER appFile
+    Path to the app package.
+.PARAMETER alToolPath
+    Path to an already resolved AlTool executable. For batches, resolve GetAlToolPath once and
+    pass it to each call. If omitted, GetAlToolPath resolves or installs the executable.
+.OUTPUTS
+    Hashtable containing the app manifest.
+#>
+function Get-AlAppManifest {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string] $appFile,
+
+        [string] $alToolPath = ''
+    )
+
+    if ([string]::IsNullOrWhiteSpace($alToolPath)) {
+        $alToolPath = GetAlToolPath
+    }
+
+    try {
+        $result = Invoke-AlNativeCommand -FilePath $alToolPath -ArgumentList @('GetPackageManifest', $appFile)
+    }
+    catch {
+        throw "Unable to read app manifest from '$appFile'. Error: $($_.Exception.Message)"
+    }
+    if ($result.ExitCode -ne 0) {
+        throw "Unable to read app manifest from '$appFile'. AlTool exited with code $($result.ExitCode). Output: $($result.Output -join [Environment]::NewLine)"
+    }
+    if ($result.StandardError.Count -gt 0) {
+        OutputDebug -message "al GetPackageManifest stderr: $($result.StandardError -join [Environment]::NewLine)"
+    }
+
+    $json = $result.StandardOutput -join [Environment]::NewLine
+    if ([string]::IsNullOrWhiteSpace($json)) {
+        throw "Unable to read app manifest from '$appFile'. AlTool returned no manifest."
+    }
+    try {
+        $manifest = $json | ConvertFrom-Json -ErrorAction Stop | ConvertTo-HashTable -recurse
+    }
+    catch {
+        throw "Unable to read app manifest from '$appFile'. Invalid manifest JSON: $($_.Exception.Message)"
+    }
+
+    $appId = [guid]::Empty
+    $appVersion = $null
+    if ($manifest -isnot [hashtable] -or
+        !$manifest.ContainsKey('id') -or ![guid]::TryParse([string]$manifest.id, [ref]$appId) -or
+        !$manifest.ContainsKey('version') -or ![version]::TryParse([string]$manifest.version, [ref]$appVersion)) {
+        throw "Unable to read app manifest from '$appFile'. The manifest must contain a valid app ID and version."
+    }
+
+    if (!$manifest.ContainsKey('description')) {
+        $manifest.description = ''
+    }
+    if (!$manifest.ContainsKey('dependencies')) {
+        $manifest.dependencies = @()
+    }
+    return $manifest
+}
+
+Export-ModuleMember -Function GetAlToolPath, Invoke-AlNativeCommand, Get-AlAppManifest
