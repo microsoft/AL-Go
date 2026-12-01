@@ -66,13 +66,13 @@ Describe "FindLatestSuccessfulCICDRun" {
         Should -Invoke Start-Sleep -ModuleName Github-Helper -Times 2 -Exactly
     }
 
-    It 'propagates request failures rather than returning a missing baseline' {
+    It 'propagates request failures after retries rather than returning a missing baseline' {
         Mock InvokeWebRequest -ModuleName Github-Helper { throw 'Request failed' }
 
         { FindLatestSuccessfulCICDRun -repository 'test/repo' -branch 'main' -token 'dummy' -retention 7 } | Should -Throw 'Request failed'
 
-        Should -Invoke InvokeWebRequest -ModuleName Github-Helper -Times 1 -Exactly
-        Should -Invoke Start-Sleep -ModuleName Github-Helper -Times 0 -Exactly
+        Should -Invoke InvokeWebRequest -ModuleName Github-Helper -Times 3 -Exactly
+        Should -Invoke Start-Sleep -ModuleName Github-Helper -Times 2 -Exactly
     }
 
     It 'paginates past unrelated and cancelled runs and accepts successful build jobs in a failed run' {
@@ -132,6 +132,60 @@ Describe "CheckBuildJobsInWorkflowRun" {
         finally {
             $ENV:GITHUB_API_URL = $originalApiUrl
         }
+    }
+}
+
+Describe "GetGitHubAppAuthToken" {
+    BeforeEach {
+        $script:installationResponses = [System.Collections.Queue]::new()
+        $script:tokenResponses = [System.Collections.Queue]::new()
+        Mock Start-Sleep -ModuleName Github-Helper {}
+        Mock Write-Host -ModuleName Github-Helper {}
+        Mock Write-Warning -ModuleName Github-Helper {}
+        Mock GenerateJwtForTokenRequest -ModuleName Github-Helper { 'jwt' }
+        Mock Invoke-RestMethod -ModuleName Github-Helper -ParameterFilter { $Method -eq 'GET' } {
+            $response = $script:installationResponses.Dequeue()
+            if ($response -is [System.Exception]) { throw $response }
+            $response
+        }
+        Mock Invoke-RestMethod -ModuleName Github-Helper -ParameterFilter { $Method -eq 'POST' } {
+            $response = $script:tokenResponses.Dequeue()
+            if ($response -is [System.Exception]) { throw $response }
+            $response
+        }
+    }
+
+    It 'retries a transient failure of the installation lookup' {
+        $script:installationResponses.Enqueue([System.Exception]::new('Response status code does not indicate success: 404 (Not Found).'))
+        $script:installationResponses.Enqueue(@{ access_tokens_url = 'https://api.github.com/app/installations/1/access_tokens' })
+        $script:tokenResponses.Enqueue(@{ token = 'installation-token' })
+
+        GetGitHubAppAuthToken -gitHubAppClientId 'clientId' -privateKey 'key' -api_url 'https://api.github.com' -repository 'test/repo' | Should -BeExactly 'installation-token'
+
+        Should -Invoke Invoke-RestMethod -ModuleName Github-Helper -Times 2 -Exactly -ParameterFilter { $Method -eq 'GET' -and $Uri -eq 'https://api.github.com/repos/test/repo/installation' }
+        Should -Invoke Invoke-RestMethod -ModuleName Github-Helper -Times 1 -Exactly -ParameterFilter { $Method -eq 'POST' }
+        Should -Invoke Start-Sleep -ModuleName Github-Helper -Times 1 -Exactly
+    }
+
+    It 'retries a transient failure of the token request' {
+        $script:installationResponses.Enqueue(@{ access_tokens_url = 'https://api.github.com/app/installations/1/access_tokens' })
+        $script:tokenResponses.Enqueue([System.Exception]::new('Response status code does not indicate success: 502 (Bad Gateway).'))
+        $script:tokenResponses.Enqueue(@{ token = 'installation-token' })
+
+        GetGitHubAppAuthToken -gitHubAppClientId 'clientId' -privateKey 'key' -api_url 'https://api.github.com' -repository 'test/repo' | Should -BeExactly 'installation-token'
+
+        Should -Invoke Invoke-RestMethod -ModuleName Github-Helper -Times 1 -Exactly -ParameterFilter { $Method -eq 'GET' }
+        Should -Invoke Invoke-RestMethod -ModuleName Github-Helper -Times 2 -Exactly -ParameterFilter { $Method -eq 'POST' -and $Uri -eq 'https://api.github.com/app/installations/1/access_tokens' }
+    }
+
+    It 'propagates the installation lookup failure after three attempts' {
+        1..3 | ForEach-Object { $script:installationResponses.Enqueue([System.Exception]::new('Response status code does not indicate success: 404 (Not Found).')) }
+
+        { GetGitHubAppAuthToken -gitHubAppClientId 'clientId' -privateKey 'key' -api_url 'https://api.github.com' -repository 'test/repo' } | Should -Throw '*404 (Not Found)*'
+
+        Should -Invoke Invoke-RestMethod -ModuleName Github-Helper -Times 3 -Exactly -ParameterFilter { $Method -eq 'GET' }
+        Should -Invoke Invoke-RestMethod -ModuleName Github-Helper -Times 0 -Exactly -ParameterFilter { $Method -eq 'POST' }
+        Should -Invoke Start-Sleep -ModuleName Github-Helper -Times 2 -Exactly
     }
 }
 
