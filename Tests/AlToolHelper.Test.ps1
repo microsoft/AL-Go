@@ -11,9 +11,9 @@ Describe 'AlToolHelper.psm1 Tests' {
         Import-Module (Join-Path $PSScriptRoot '../Actions/.Modules/AlToolHelper.psm1' -Resolve) -DisableNameChecking -Force
     }
 
-    It 'Exports only the RunTests integration functions' {
+    It 'Exports the shared AlTool integration functions' {
         @(Get-Command -Module AlToolHelper).Name | Sort-Object |
-            Should -Be @('GetAlToolPath', 'Invoke-AlNativeCommand')
+            Should -Be @('Get-AlAppManifest', 'GetAlToolPath', 'Invoke-AlNativeCommand')
     }
 
     InModuleScope AlToolHelper {
@@ -287,6 +287,130 @@ Describe 'AlToolHelper.psm1 Tests' {
 
                 { GetAlToolPath } |
                     Should -Throw "*'al --version'*exited with code 11*version stderr*"
+            }
+        }
+
+        Describe 'AlTool package manifests' {
+            BeforeEach {
+                $script:manifestJson = @'
+{
+  "id": "11111111-1111-1111-1111-111111111111",
+  "name": "Library App",
+  "publisher": "Contoso",
+  "version": "1.2.0.0",
+  "idRanges": [{"from": 50000, "to": 50099}]
+}
+'@
+                Mock GetAlToolPath { 'resolved-al' }
+                Mock Invoke-AlNativeCommand {
+                    [PSCustomObject]@{
+                        ExitCode = 0
+                        StandardOutput = [string[]]($script:manifestJson -split "`n")
+                        StandardError = [string[]]@()
+                        Output = [string[]]($script:manifestJson -split "`n")
+                    }
+                }
+            }
+
+            It 'Reads metadata into recursive hashtables and preserves the package path as one argument' {
+                $manifest = Get-AlAppManifest -appFile 'folder with spaces\Library App.app'
+
+                $manifest | Should -BeOfType ([hashtable])
+                $manifest.id | Should -Be '11111111-1111-1111-1111-111111111111'
+                $manifest.version | Should -Be '1.2.0.0'
+                $manifest.idRanges[0] | Should -BeOfType ([hashtable])
+                $manifest.idRanges[0].from | Should -Be 50000
+                Should -Invoke GetAlToolPath -Times 1 -Exactly
+                Should -Invoke Invoke-AlNativeCommand -Times 1 -Exactly -ParameterFilter {
+                    $FilePath -eq 'resolved-al' -and $ArgumentList.Count -eq 2 -and
+                    $ArgumentList[0] -eq 'GetPackageManifest' -and
+                    $ArgumentList[1] -eq 'folder with spaces\Library App.app'
+                }
+            }
+
+            It 'Reuses an explicitly supplied executable without resolving it again' {
+                $null = Get-AlAppManifest -appFile 'Library.app' -alToolPath 'existing-al'
+
+                Should -Invoke GetAlToolPath -Times 0 -Exactly
+                Should -Invoke Invoke-AlNativeCommand -Times 1 -Exactly -ParameterFilter {
+                    $FilePath -eq 'existing-al'
+                }
+            }
+
+            It 'Supplies the same missing optional fields as Get-AppJsonFromAppFile' {
+                $manifest = Get-AlAppManifest -appFile 'Library.app'
+
+                $manifest.ContainsKey('description') | Should -BeTrue
+                $manifest.description | Should -BeExactly ''
+                $manifest.ContainsKey('dependencies') | Should -BeTrue
+                ($manifest.dependencies -is [array]) | Should -BeTrue
+                $manifest.dependencies.Count | Should -Be 0
+            }
+
+            It 'Preserves existing descriptions and recursively converts dependencies' {
+                $script:manifestJson = @'
+{
+  "id": "11111111-1111-1111-1111-111111111111",
+  "version": "1.2.0.0",
+  "description": "Library description",
+  "dependencies": [{"id": "22222222-2222-2222-2222-222222222222", "version": "1.1.0.0"}]
+}
+'@
+                $manifest = Get-AlAppManifest -appFile 'Library.app'
+
+                $manifest.description | Should -Be 'Library description'
+                $manifest.dependencies.Count | Should -Be 1
+                $manifest.dependencies[0] | Should -BeOfType ([hashtable])
+                $manifest.dependencies[0].version | Should -Be '1.1.0.0'
+            }
+
+            It 'Reports native failure with the package path, exit code, and output' {
+                Mock Invoke-AlNativeCommand {
+                    [PSCustomObject]@{
+                        ExitCode = 7
+                        StandardOutput = [string[]]@()
+                        StandardError = [string[]]@('invalid package')
+                        Output = [string[]]@('invalid package')
+                    }
+                }
+
+                { Get-AlAppManifest -appFile 'Corrupt.app' } |
+                    Should -Throw "*Corrupt.app*exited with code 7*invalid package*"
+            }
+
+            It 'Adds package context to invocation failures' {
+                Mock Invoke-AlNativeCommand { throw 'executable unavailable' }
+
+                { Get-AlAppManifest -appFile 'Library.app' } |
+                    Should -Throw "*Library.app*executable unavailable*"
+            }
+
+            It 'Reports invalid JSON instead of returning incomplete metadata' {
+                $script:manifestJson = '{invalid'
+
+                { Get-AlAppManifest -appFile 'Library.app' } |
+                    Should -Throw "*Library.app*Invalid manifest JSON*"
+            }
+
+            It 'Reports empty manifest output' {
+                $script:manifestJson = ' '
+
+                { Get-AlAppManifest -appFile 'Library.app' } |
+                    Should -Throw "*Library.app*returned no manifest*"
+            }
+
+            It 'Rejects manifests without a valid ID and version' -TestCases @(
+                @{ json = 'null' }
+                @{ json = '{}' }
+                @{ json = '{"id":"invalid","version":"1.0.0.0"}' }
+                @{ json = '{"id":"11111111-1111-1111-1111-111111111111"}' }
+                @{ json = '{"id":"11111111-1111-1111-1111-111111111111","version":"invalid"}' }
+            ) {
+                param($json)
+                $script:manifestJson = $json
+
+                { Get-AlAppManifest -appFile 'Library.app' } |
+                    Should -Throw "*Library.app*valid app ID and version*"
             }
         }
 
