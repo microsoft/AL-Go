@@ -24,7 +24,7 @@ function Initialize-BuildResources {
     .SYNOPSIS
         Assigns and persists a resource identity for this build job.
     .DESCRIPTION
-        Reuses an identity initialized by the workflow or an earlier action in the job.
+        Reuses an identity initialized by an earlier action in the job.
         Also updates the current process because GITHUB_ENV only affects later steps.
     #>
     if (-not $env:_ALGoBuildId) {

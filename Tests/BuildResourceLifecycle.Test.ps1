@@ -17,20 +17,7 @@ Describe 'Build resource lifecycle wiring' {
         $parseErrors | Should -BeNullOrEmpty
     }
 
-    It 'Initializes fresh ownership before either build action in both templates' -TestCases @(
-        @{ Template = 'AppSource App' }
-        @{ Template = 'Per Tenant Extension' }
-    ) {
-        param($Template)
-        $workflow = Get-Content -LiteralPath (Join-Path $PSScriptRoot "..\Templates\$Template\.github\workflows\_BuildALGoProject.yaml") -Raw -Encoding UTF8
-        $initialization = $workflow.IndexOf('- name: Initialize build resources')
-        $initialization | Should -BeGreaterThan -1
-        $initialization | Should -BeLessThan $workflow.IndexOf('- name: Compile Apps')
-        $initialization | Should -BeLessThan $workflow.IndexOf('- name: Build')
-        $workflow | Should -Match '_ALGoBuildId=\$\(\[guid\]::NewGuid\(\)\.ToString\(''N''\)\)'
-    }
-
-    It 'Initializes action callers and wraps project callbacks before invoking BCH' {
+    It 'Initializes ownership inside either build action and wraps project callbacks before invoking BCH' {
         foreach ($ast in @($compileAst, $pipelineAst)) {
             $initialize = $ast.Find({
                     param($node)
