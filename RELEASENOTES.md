@@ -1,6 +1,6 @@
 ### Job-owned cleanup on shared self-hosted runners
 
-Build jobs now use unique resource names and ownership checks to avoid removing another job's containers or compiler folders. See [shared-host cleanup](Scenarios/SelfHostedGitHubRunner.md#shared-host-resource-ownership-and-cleanup).
+Build jobs now use unique resource names and job-specific cleanup to avoid removing another job's containers or compiler folders. See [shared-host cleanup](Scenarios/SelfHostedGitHubRunner.md#shared-host-resource-ownership-and-cleanup).
 
 ### Issues
 

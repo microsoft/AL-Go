@@ -117,12 +117,10 @@ $projectPath = $null
 
 try {
     . (Join-Path -Path $PSScriptRoot -ChildPath "..\AL-Go-Helper.ps1" -Resolve)
-    Import-Module (Join-Path $PSScriptRoot '..\.Modules\BuildResources.psm1' -Resolve) -Force -DisableNameChecking
     Initialize-BuildResources
-    $containerName = Get-BuildContainerName
+    $containerName = GetContainerName
     Import-Module (Join-Path $PSScriptRoot '..\TelemetryHelper.psm1' -Resolve)
     DownloadAndImportBcContainerHelper
-    $containerOwnershipParameters = Get-BuildContainerParameters
     Import-Module (Join-Path -Path $PSScriptRoot -ChildPath "..\DetermineProjectsToBuild\DetermineProjectsToBuild.psm1" -Resolve) -DisableNameChecking
 
     if ($isWindows) {
@@ -418,7 +416,15 @@ try {
     $scriptOverrides.Keys | ForEach-Object { Trace-Information -Message "Using override for $_" }
     $runAlPipelineParams += $scriptOverrides
 
-    $runAlPipelineParams += $containerOwnershipParameters
+    if ($runAlPipelineParams.Keys -notcontains 'RemoveBcContainer') {
+        $runAlPipelineParams += @{
+            "RemoveBcContainer" = {
+                Param([Hashtable]$parameters)
+                Remove-BcContainerSession -containerName $parameters.ContainerName -killPsSessionProcess
+                Remove-BcContainer @parameters
+            }
+        }
+    }
 
     if ($runAlPipelineParams.Keys -notcontains 'ImportTestDataInBcContainer') {
         if (($settings.configPackages) -or ($settings.Keys | Where-Object { $_ -like 'configPackages.*' })) {
@@ -658,7 +664,7 @@ catch {
 }
 finally {
     try {
-        if (Get-OwnedBuildContainer -containerName $containerName) {
+        if (Test-BcContainer -containerName $containerName) {
             Write-Host "Get Event Log from container"
             $eventlogFile = Get-BcContainerEventLog -containerName $containerName -doNotOpen
             Copy-Item -Path $eventLogFile -Destination $containerEventLogFile

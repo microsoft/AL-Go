@@ -6,7 +6,7 @@ $errorActionPreference = "Stop"; $ProgressPreference = "SilentlyContinue"; Set-S
 
 Describe 'Build resource lifecycle wiring' {
     BeforeAll {
-        Import-Module (Join-Path $PSScriptRoot '..\Actions\.Modules\BuildResources.psm1' -Resolve) -DisableNameChecking
+        . (Join-Path $PSScriptRoot '..\Actions\AL-Go-Helper.ps1' -Resolve)
         $tokens = $null
         $parseErrors = $null
         $compileAst = [System.Management.Automation.Language.Parser]::ParseFile(
@@ -17,7 +17,7 @@ Describe 'Build resource lifecycle wiring' {
         $parseErrors | Should -BeNullOrEmpty
     }
 
-    It 'Initializes ownership inside either build action and passes native parameters before invoking BCH' {
+    It 'Initializes the job identity inside either build action before invoking BCH' {
         foreach ($ast in @($compileAst, $pipelineAst)) {
             $initialize = $ast.Find({
                     param($node)
@@ -32,17 +32,6 @@ Describe 'Build resource lifecycle wiring' {
                 }, $true)
             $initialize.Extent.StartOffset | Should -BeLessThan $resourceCreation.Extent.StartOffset
         }
-        $ownershipParameters = $pipelineAst.Find({
-                param($node)
-                $node -is [System.Management.Automation.Language.CommandAst] -and
-                $node.GetCommandName() -eq 'Get-BuildContainerParameters'
-            }, $true)
-        $ownershipParameters.Extent.StartOffset | Should -BeLessThan $resourceCreation.Extent.StartOffset
-        @($pipelineAst.FindAll({
-                    param($node)
-                    $node -is [System.Management.Automation.Language.CommandAst] -and
-                    $node.GetCommandName() -eq 'GetContainerName'
-                }, $true)).Count | Should -Be 0
     }
 
     It 'Persists the job identity from both build actions without requiring settings' {

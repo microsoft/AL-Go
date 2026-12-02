@@ -20,7 +20,6 @@ Param(
 )
 
 . (Join-Path -Path $PSScriptRoot -ChildPath "..\AL-Go-Helper.ps1" -Resolve)
-Import-Module (Join-Path $PSScriptRoot '..\.Modules\BuildResources.psm1' -Resolve) -Force -DisableNameChecking
 Initialize-BuildResources
 Import-Module (Join-Path -Path $PSScriptRoot "..\.Modules\CompileFromWorkspace.psm1" -Resolve)
 Import-Module (Join-Path $PSScriptRoot '..\TelemetryHelper.psm1' -Resolve)
@@ -100,7 +99,7 @@ try {
     }
 
     # Set up a compiler folder
-    $containerName = Get-BuildContainerName
+    $containerName = GetContainerName
     $cacheFolder = ""
     if ($settings.gitHubRunner -like "windows-*" -or $settings.gitHubRunner -like "ubuntu-*") {
         # On GitHub-hosted runners, use a folder in the runner temp directory for caching to speed up subsequent builds
