@@ -1,5 +1,7 @@
 ### Issues
 
+- Issue 2480 - Recognize test apps whose only Microsoft test dependency is Application Test Library and automatically enable test runner, framework, and library installation.
+
 - Issue 2405 - Fix AppSource publishing failures reporting duplicate extension IDs when multiple versions of the same dependency are included. Only the highest included version is submitted.
 
 ## v10.1
