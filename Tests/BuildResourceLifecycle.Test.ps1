@@ -34,6 +34,99 @@ Describe 'Build resource lifecycle wiring' {
         }
     }
 
+    Context 'Pipeline staging folder cleanup' {
+        BeforeAll {
+            function docker {}
+            function Test-BcContainer { param($containerName) }
+            $outerTry = $pipelineAst.EndBlock.Statements | Where-Object { $_ -is [System.Management.Automation.Language.TryStatementAst] }
+            $initializeCode = ($pipelineAst.EndBlock.Statements | Where-Object {
+                    $_ -is [System.Management.Automation.Language.AssignmentStatementAst] -and
+                    $_.Left.Extent.Text -in @('$containerBaseFolder', '$containerBaseFolderCreated', '$projectPath')
+                }).Extent.Text -join [Environment]::NewLine
+            $statements = @($outerTry.Body.Statements)
+            $start = @($statements | Where-Object { $_.Extent.Text -like 'if ($bcContainerHelperConfig.useVolumes*' })[0]
+            $end = @($statements | Where-Object { $_.Extent.Text -like '$projectPath = Join-Path*' })[0]
+            $createCode = ($statements | Where-Object {
+                    $_.Extent.StartOffset -ge $start.Extent.StartOffset -and
+                    $_.Extent.EndOffset -le $end.Extent.EndOffset
+                }).Extent.Text -join [Environment]::NewLine
+            $stagingLifecycle = [scriptblock]::Create("$initializeCode`ntry { $createCode } finally $($outerTry.Finally.Extent.Text)")
+        }
+
+        BeforeEach {
+            $testRoot = Join-Path $TestDrive ([guid]::NewGuid().ToString())
+            $volumeRoot = Join-Path $testRoot 'hostHelperFolder'
+            $workspace = Join-Path $testRoot 'workspace'
+            $containerName = 'bctestjob123456'
+            $stagingFolder = Join-Path $volumeRoot $containerName
+            $otherJobFolder = Join-Path $volumeRoot 'another-job'
+            $project = 'ProjectA'
+            $baseFolder = $workspace
+            $bcContainerHelperConfig = @{ useVolumes = $true; hostHelperFolder = 'HostHelperFolder' }
+            New-Item -Path (Join-Path $workspace 'ProjectA'), (Join-Path $workspace 'ProjectB'), $otherJobFolder -ItemType Directory -Force | Out-Null
+            Set-Content -LiteralPath (Join-Path $workspace 'ProjectA\app.al') -Value 'source A' -Encoding UTF8
+            Set-Content -LiteralPath (Join-Path $workspace 'ProjectB\app.al') -Value 'source B' -Encoding UTF8
+            Set-Content -LiteralPath (Join-Path $otherJobFolder 'active.txt') -Value 'another job' -Encoding UTF8
+            $previousWorkspace = $env:GITHUB_WORKSPACE
+            $env:GITHUB_WORKSPACE = $workspace
+            Mock docker { "'hostHelperFolder': '$volumeRoot'" }
+            Mock Test-BcContainer { $false }
+            Mock Write-Host {}
+            Mock OutputWarning {}
+        }
+
+        AfterEach {
+            $env:GITHUB_WORKSPACE = $previousWorkspace
+        }
+
+        It 'Removes the complete staging folder without touching the workspace or another job' {
+            & $stagingLifecycle
+            $stagingFolder | Should -Not -Exist
+            (Join-Path $workspace 'ProjectA\app.al') | Should -Exist
+            (Join-Path $workspace 'ProjectB\app.al') | Should -Exist
+            (Join-Path $otherJobFolder 'active.txt') | Should -Exist
+        }
+
+        It 'Removes a partial staging copy before the project path has been assigned' {
+            Mock Copy-Item {
+                Set-Content -LiteralPath (Join-Path $Destination 'partial.txt') -Value 'partial copy' -Encoding UTF8
+                throw 'workspace copy failed'
+            }
+            { & $stagingLifecycle } | Should -Throw '*workspace copy failed*'
+            $stagingFolder | Should -Not -Exist
+            (Join-Path $otherJobFolder 'active.txt') | Should -Exist
+        }
+
+        It 'Does not replace or clean a pre-existing staging folder' {
+            New-Item -Path $stagingFolder -ItemType Directory | Out-Null
+            $existingFile = Join-Path $stagingFolder 'existing.txt'
+            Set-Content -LiteralPath $existingFile -Value 'existing data' -Encoding UTF8
+            Mock Copy-Item {}
+            { & $stagingLifecycle } | Should -Throw '*already exists*'
+            Get-Content -LiteralPath $existingFile -Encoding UTF8 | Should -Be 'existing data'
+            Should -Invoke Copy-Item -Times 0
+        }
+
+        It 'Does not clean a folder when creation fails after another job creates it' {
+            Mock New-Item {
+                [System.IO.Directory]::CreateDirectory($stagingFolder) | Out-Null
+                Set-Content -LiteralPath (Join-Path $stagingFolder 'active.txt') -Value 'another job' -Encoding UTF8
+                throw 'folder creation failed'
+            } -ParameterFilter { $Path -eq $stagingFolder }
+            { & $stagingLifecycle } | Should -Throw '*folder creation failed*'
+            Get-Content -LiteralPath (Join-Path $stagingFolder 'active.txt') -Encoding UTF8 | Should -Be 'another job'
+        }
+
+        It 'Reports staging cleanup errors without hiding the original copy error' {
+            Mock Copy-Item { throw 'workspace copy failed' }
+            Mock Remove-Item { throw 'folder locked' }
+            { & $stagingLifecycle } | Should -Throw '*workspace copy failed*'
+            Should -Invoke OutputWarning -Times 1 -Exactly -ParameterFilter {
+                $message -like 'Build staging folder cleanup failed:*folder locked*'
+            }
+        }
+    }
+
     It 'Persists the job identity from both build actions without requiring settings' {
         $previousEnvironment = @{}
         foreach ($name in @('_ALGoBuildId', 'containerName', 'GITHUB_ENV')) {

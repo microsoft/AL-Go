@@ -113,6 +113,7 @@ function Get-SeparateTestActionIneligibilityReasons {
 }
 
 $containerBaseFolder = $null
+$containerBaseFolderCreated = $false
 $projectPath = $null
 
 try {
@@ -159,6 +160,7 @@ try {
         }
         Write-Host "Creating temp folder"
         New-Item -Path $containerBaseFolder -ItemType Directory | Out-Null
+        $containerBaseFolderCreated = $true
         Copy-Item -Path $ENV:GITHUB_WORKSPACE -Destination $containerBaseFolder -Recurse -Force
         $baseFolder = Join-Path $containerBaseFolder (Get-Item -Path $ENV:GITHUB_WORKSPACE).BaseName
     }
@@ -678,9 +680,14 @@ finally {
     catch {
         Write-Host "Error getting event log from container: $($_.Exception.Message)"
     }
-    if ($containerBaseFolder -and (Test-Path $containerBaseFolder) -and $projectPath -and (Test-Path $projectPath)) {
-        Write-Host "Removing temp folder"
-        Remove-Item -Path (Join-Path $projectPath '*') -Recurse -Force
-        Write-Host "Done"
+    try {
+        if ($containerBaseFolderCreated -and $containerBaseFolder -and (Test-Path -LiteralPath $containerBaseFolder)) {
+            Write-Host "Removing temp folder"
+            Remove-Item -LiteralPath $containerBaseFolder -Recurse -Force
+            Write-Host "Done"
+        }
+    }
+    catch {
+        OutputWarning -message "Build staging folder cleanup failed: $($_.Exception.Message)"
     }
 }
