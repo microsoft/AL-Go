@@ -62,11 +62,13 @@ You might have noticed that there are two settings in the repository settings fi
 
 ## Shared-host resource ownership and cleanup
 
-Build jobs use unique container and compiler-folder names, and cleanup removes only the current job's resources. Unrelated containers and compiler folders are not pruned. All build jobs sharing a host must use updated AL-Go actions; older versions do not provide this protection.
+Build jobs use unique container and compiler-folder names and clean only their own resources. Update AL-Go actions for all jobs sharing a host.
 
-Resources left by interrupted builds or older versions require manual cleanup. Before deleting them, ensure no active job needs them; container labels `creator=AL-Go` and `al-go.build-id` help identify ownership.
+Custom BcContainerHelper versions must support `containerOwnerId`. Container overrides forwarding `@parameters` retain protection automatically; overrides constructing their own arguments must include `containerOwnerId`.
 
-Caches remain shared. Setting [`cacheKeepDays`](https://aka.ms/ALGoSettings#cachekeepdays) to 0 can disrupt concurrent builds. The default is 3, but some caches are cleared regardless of retention.
+Resources left by interrupted builds or older versions require manual cleanup after confirming no active job needs them.
+
+Caches remain shared. Setting [`cacheKeepDays`](https://aka.ms/ALGoSettings#cachekeepdays) to 0 can disrupt concurrent builds; some caches are cleared regardless of retention.
 
 ## Additional info on build performance
 

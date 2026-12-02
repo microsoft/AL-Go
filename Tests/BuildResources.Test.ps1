@@ -9,30 +9,33 @@ Describe 'Build resource ownership' {
     InModuleScope BuildResources {
         BeforeAll {
             function docker { throw 'Unexpected Docker invocation' }
-            function New-BcContainer { param($containerName, $additionalParameters) }
-            function Remove-BcContainer { param($containerName) }
-            function Remove-BcContainerSession { param($containerName, [switch] $killPsSessionProcess) }
-            function Invoke-ScriptInBcContainer { param($containerName, $scriptblock) }
+            function New-BcContainer { param($containerName, [string] $containerOwnerId) }
+            function Remove-BcContainer { param($containerName, [string] $containerOwnerId) }
+            function Run-AlPipeline {
+                [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseApprovedVerbs', '', Justification = 'The stub matches the BCH command name.')]
+                param([string] $containerOwnerId)
+            }
         }
 
         BeforeEach {
             $script:previousEnvironment = @{}
-            foreach ($name in @('_ALGoBuildId', 'containerName', 'GITHUB_ENV', 'GITHUB_REPOSITORY', 'GITHUB_RUN_ID', 'GITHUB_RUN_ATTEMPT')) {
+            foreach ($name in @('_ALGoBuildId', 'containerName', 'GITHUB_ENV')) {
                 $script:previousEnvironment[$name] = [Environment]::GetEnvironmentVariable($name)
             }
             $env:_ALGoBuildId = $null
             $env:containerName = $null
             $env:GITHUB_ENV = Join-Path $TestDrive "$([guid]::NewGuid()).env"
-            $env:GITHUB_REPOSITORY = 'test/repository'
-            $env:GITHUB_RUN_ID = '12345'
-            $env:GITHUB_RUN_ATTEMPT = '1'
             $script:containerExists = $false
-            $script:containerLabels = ''
+            $script:containerOwnerId = ''
             Mock docker {
                 $global:LASTEXITCODE = 0
                 if ($args[0] -eq 'container') {
+                    $ownershipFilters = @($args | Where-Object { "$_" -like 'label=*' })
                     if ($script:containerExists -and
-                        ($args -notcontains 'label=creator=AL-Go' -or $script:containerLabels -ceq "AL-Go|$env:_ALGoBuildId")) {
+                        ($ownershipFilters.Count -eq 0 -or
+                            ($ownershipFilters.Count -eq 1 -and
+                                $ownershipFilters[0] -ceq "label=bccontainerhelper.owner-id=$env:_ALGoBuildId" -and
+                                $script:containerOwnerId -ceq $env:_ALGoBuildId))) {
                         'a' * 64
                     }
                 }
@@ -40,13 +43,7 @@ Describe 'Build resource ownership' {
                     throw "Unexpected Docker arguments: $args"
                 }
             }
-            Mock New-BcContainer {
-                $script:containerExists = $true
-                $script:containerLabels = "AL-Go|$env:_ALGoBuildId"
-            }
             Mock Remove-BcContainer { $script:containerExists = $false }
-            Mock Remove-BcContainerSession {}
-            Mock Invoke-ScriptInBcContainer {}
         }
 
         AfterEach {
@@ -83,7 +80,7 @@ Describe 'Build resource ownership' {
         It 'Reuses the persisted job identity in a later PowerShell process' {
             Initialize-BuildResources
             $modulePath = (Get-Module BuildResources).Path.Replace("'", "''")
-            $command = "`$ProgressPreference = 'SilentlyContinue'; Import-Module '$modulePath' -DisableNameChecking; Initialize-BuildResources; Write-Output (`"`$env:_ALGoBuildId|`$env:containerName`")"
+            $command = "`$ProgressPreference = 'SilentlyContinue'; Import-Module '$modulePath' -DisableNameChecking; Write-Output (`"`$env:_ALGoBuildId|`$env:containerName`")"
             $encodedCommand = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
             $executable = (Get-Process -Id $PID).Path
             $result = & $executable -NoProfile -NonInteractive -EncodedCommand $encodedCommand
@@ -106,150 +103,104 @@ Describe 'Build resource ownership' {
             Should -Invoke Remove-BcContainer -Times 0
         }
 
-        It 'Preserves a foreign or unlabelled container even when its short name collides: <Labels>' -TestCases @(
-            @{ Labels = '<no value>|<no value>' }
-            @{ Labels = 'AL-Go|ffffffffffffffffffffffffffffffff' }
-            @{ Labels = 'Developer|0123456789abcdef0123456789abcdef' }
+        It 'Rejects diagnostics for a foreign or unlabelled container even when its short name collides: <OwnerId>' -TestCases @(
+            @{ OwnerId = '' }
+            @{ OwnerId = 'ffffffffffffffffffffffffffffffff' }
+            @{ OwnerId = 'FOREIGN-OWNER' }
         ) {
-            param($Labels)
+            param($OwnerId)
             Initialize-BuildResources
             $script:containerExists = $true
-            $script:containerLabels = $Labels
+            $script:containerOwnerId = $OwnerId
             $parameters = @{ containerName = (Get-BuildContainerName) }
-            { Remove-BuildContainer -parameters $parameters } | Should -Throw '*does not belong*'
-            { New-OwnedBuildContainer -parameters $parameters } | Should -Throw '*does not belong*'
+            { Get-OwnedBuildContainer -containerName $parameters.containerName } | Should -Throw '*does not belong*'
             Should -Invoke Remove-BcContainer -Times 0
-            Should -Invoke New-BcContainer -Times 0
         }
 
-        It 'Removes an owned container using BCH session and resource cleanup' {
+        It 'Allows diagnostics only when the BCH owner label matches the full job identity' {
+            $env:_ALGoBuildId = 'abcdef0123456789abcdef0123456789'
             Initialize-BuildResources
             $script:containerExists = $true
-            $script:containerLabels = "AL-Go|$env:_ALGoBuildId"
+            $script:containerOwnerId = $env:_ALGoBuildId
+            Get-OwnedBuildContainer -containerName (Get-BuildContainerName) | Should -BeExactly ('a' * 64)
+            $script:containerOwnerId = $env:_ALGoBuildId.ToUpperInvariant()
+            { Get-OwnedBuildContainer -containerName (Get-BuildContainerName) } | Should -Throw '*does not belong*'
+        }
+
+        It 'Delegates removal and ownership enforcement to native BCH' {
+            Initialize-BuildResources
+            $script:containerExists = $true
+            $script:containerOwnerId = $env:_ALGoBuildId
             Remove-BuildContainer -parameters @{ containerName = (Get-BuildContainerName) }
-            Should -Invoke Remove-BcContainer -Times 1 -Exactly -ParameterFilter { $containerName -eq $env:containerName }
-            Should -Invoke Remove-BcContainerSession -Times 1 -Exactly -ParameterFilter {
-                $containerName -eq $env:containerName -and $killPsSessionProcess
+            Should -Invoke Remove-BcContainer -Times 1 -Exactly -ParameterFilter {
+                $containerName -eq $env:containerName -and
+                $containerOwnerId -ceq $env:_ALGoBuildId
             }
         }
 
-        It 'Does not remove helper resources by name when a container is absent' {
+        It 'Passes ownership expectations even when the protected container is absent' {
             Initialize-BuildResources
             Remove-BuildContainer -parameters @{ containerName = (Get-BuildContainerName) }
-            Should -Invoke Remove-BcContainer -Times 0
-            Should -Invoke Remove-BcContainerSession -Times 0
+            Should -Invoke Remove-BcContainer -Times 1 -ParameterFilter {
+                $containerOwnerId -ceq $env:_ALGoBuildId
+            }
         }
 
-        It 'Reports BCH removal which leaves the container behind' {
+        It 'Propagates native BCH ownership or Docker errors' {
             Initialize-BuildResources
-            $script:containerExists = $true
-            $script:containerLabels = "AL-Go|$env:_ALGoBuildId"
-            Mock Remove-BcContainer {}
-            { Remove-BuildContainer -parameters @{ containerName = (Get-BuildContainerName) } } | Should -Throw '*still exists after cleanup*'
+            Mock Remove-BcContainer { throw 'BCH ownership check failed' }
+            { Remove-BuildContainer -parameters @{ containerName = (Get-BuildContainerName) } } | Should -Throw '*BCH ownership check failed*'
         }
 
         It 'Surfaces Docker failures rather than treating an unavailable daemon as an absent container' {
             Initialize-BuildResources
             Mock docker { $global:LASTEXITCODE = 1; 'daemon unavailable' }
-            { Remove-BuildContainer -parameters @{ containerName = (Get-BuildContainerName) } } | Should -Throw '*Unable to find*daemon unavailable*'
+            { Get-OwnedBuildContainer -containerName (Get-BuildContainerName) } | Should -Throw '*Unable to find*daemon unavailable*'
             Should -Invoke Remove-BcContainer -Times 0
         }
 
         It 'Surfaces an inspection failure without removing the container' {
             Initialize-BuildResources
             $script:containerExists = $true
-            Mock docker { $global:LASTEXITCODE = 1; 'inspection failed' } -ParameterFilter { $args -contains 'label=creator=AL-Go' }
-            { Remove-BuildContainer -parameters @{ containerName = (Get-BuildContainerName) } } | Should -Throw '*Unable to inspect*'
+            Mock docker { $global:LASTEXITCODE = 1; 'inspection failed' } -ParameterFilter { $args -contains "label=bccontainerhelper.owner-id=$env:_ALGoBuildId" }
+            { Get-OwnedBuildContainer -containerName (Get-BuildContainerName) } | Should -Throw '*Unable to inspect*'
             Should -Invoke Remove-BcContainer -Times 0
         }
 
-        It 'Adds ownership labels without losing pipeline volumes or custom labels' {
+        It 'Passes only the job owner ID through native parameters without wrapping callbacks' {
             Initialize-BuildResources
-            $parameters = @{
-                containerName = (Get-BuildContainerName)
-                additionalParameters = @('--volume "host:container"', '--label "custom=value"')
-            }
-            New-OwnedBuildContainer -parameters $parameters
-            Should -Invoke New-BcContainer -Times 1 -Exactly -ParameterFilter {
-                $additionalParameters -contains '--volume "host:container"' -and
-                $additionalParameters -contains '--label "custom=value"' -and
-                $additionalParameters -contains '--label "creator=AL-Go"' -and
-                $additionalParameters -contains "--label `"al-go.build-id=$env:_ALGoBuildId`"" -and
-                $additionalParameters -contains '--label "al-go.repository=test/repository"'
-            }
-            $parameters.additionalParameters.Count | Should -Be 2
-            Should -Invoke Invoke-ScriptInBcContainer -Times 1
-        }
-
-        It 'Keeps callback ownership checks when invoked from a separate pipeline scope' {
-            Initialize-BuildResources
-            $pipeline = @{}
-            Set-BuildContainerOverrides -runAlPipelineParams $pipeline
-            & {
-                param($callbacks, $name)
-                Invoke-Command -ScriptBlock $callbacks.NewBcContainer -ArgumentList @{ containerName = $name }
-                Invoke-Command -ScriptBlock $callbacks.RemoveBcContainer -ArgumentList @{ containerName = $name }
-            } $pipeline (Get-BuildContainerName)
-            Should -Invoke New-BcContainer -Times 1
-            Should -Invoke Remove-BcContainer -Times 1
-        }
-
-        It 'Preserves project creation and removal callbacks behind ownership checks' {
-            Initialize-BuildResources
+            $createCallback = { param($parameters) New-BcContainer @parameters }
+            $removeCallback = { param($parameters) Remove-BcContainer @parameters }
             $pipeline = @{
-                NewBcContainer = {
-                    param($parameters)
-                    New-BcContainer @parameters
-                }
-                RemoveBcContainer = {
-                    param($parameters)
-                    Remove-BcContainer @parameters
-                }
+                NewBcContainer = $createCallback
+                RemoveBcContainer = $removeCallback
             }
-            Set-BuildContainerOverrides -runAlPipelineParams $pipeline
-            & $pipeline.NewBcContainer @{ containerName = (Get-BuildContainerName) }
-            & $pipeline.RemoveBcContainer @{ containerName = (Get-BuildContainerName) }
-            Should -Invoke New-BcContainer -Times 1 -ParameterFilter {
-                $additionalParameters -contains "--label `"al-go.build-id=$env:_ALGoBuildId`""
-            }
-            Should -Invoke Remove-BcContainer -Times 1
-            Should -Invoke Invoke-ScriptInBcContainer -Times 0
-            Should -Invoke Remove-BcContainerSession -Times 0
+            $pipeline += Get-BuildContainerParameters
+            $pipeline.containerOwnerId | Should -BeOfType ([string])
+            $pipeline.containerOwnerId | Should -BeExactly $env:_ALGoBuildId
+            $pipeline.Keys.Count | Should -Be 3
+            $pipeline.NewBcContainer | Should -Be $createCallback
+            $pipeline.RemoveBcContainer | Should -Be $removeCallback
         }
 
-        It 'Rejects a pre-existing foreign container before pipeline callbacks can reuse it' {
+        It 'Fails explicitly on BCH without native ownership support: <Command>' -TestCases @(
+            @{ Command = 'Run-AlPipeline' }
+            @{ Command = 'New-BcContainer' }
+            @{ Command = 'Remove-BcContainer' }
+        ) {
+            param($Command)
             Initialize-BuildResources
-            $script:containerExists = $true
-            $script:containerLabels = 'AL-Go|another-job'
-            { Set-BuildContainerOverrides -runAlPipelineParams @{} } | Should -Throw '*does not belong*'
-            Should -Invoke New-BcContainer -Times 0
+            $script:unsupportedCommand = $Command
+            Mock Get-Command {
+                $parameters = @{ containerOwnerId = $null }
+                if ($Name -eq $script:unsupportedCommand) {
+                    $parameters = @{}
+                }
+                [PSCustomObject]@{ Parameters = $parameters }
+            } -ParameterFilter { $Name -in @('Run-AlPipeline', 'New-BcContainer', 'Remove-BcContainer') }
+            { Get-BuildContainerParameters } | Should -Throw '*Update BcContainerHelper*'
             Should -Invoke Remove-BcContainer -Times 0
         }
 
-        It 'Reports a creation override which drops ownership labels' {
-            Initialize-BuildResources
-            $pipeline = @{
-                NewBcContainer = {
-                    param($parameters)
-                    New-BcContainer -containerName $parameters.containerName
-                }
-            }
-            Mock New-BcContainer { $script:containerExists = $true; $script:containerLabels = '' }
-            Set-BuildContainerOverrides -runAlPipelineParams $pipeline
-            { & $pipeline.NewBcContainer @{ containerName = (Get-BuildContainerName) } } | Should -Throw '*does not belong*'
-            Should -Invoke Remove-BcContainer -Times 0
-        }
-
-        It 'Can clean up an owned container after creation fails part way through' {
-            Initialize-BuildResources
-            Mock New-BcContainer {
-                $script:containerExists = $true
-                $script:containerLabels = "AL-Go|$env:_ALGoBuildId"
-                throw 'container readiness failed'
-            }
-            { New-OwnedBuildContainer -parameters @{ containerName = (Get-BuildContainerName) } } | Should -Throw '*readiness failed*'
-            Remove-BuildContainer -parameters @{ containerName = (Get-BuildContainerName) }
-            Should -Invoke Remove-BcContainer -Times 1
-        }
     }
 }

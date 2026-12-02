@@ -27,6 +27,7 @@ function Initialize-BuildResources {
         Reuses an identity initialized by an earlier action in the job.
         Also updates the current process because GITHUB_ENV only affects later steps.
     #>
+
     if (-not $env:_ALGoBuildId) {
         $env:_ALGoBuildId = [guid]::NewGuid().ToString('N')
     }
@@ -40,7 +41,7 @@ function Initialize-BuildResources {
 function Get-OwnedBuildContainer {
     <#
     .SYNOPSIS
-        Gets an existing container ID only after verifying this job's ownership labels.
+        Gets the assigned container ID for diagnostics, requiring matching job ownership.
     .PARAMETER containerName
         The container name assigned to this build job.
     #>
@@ -63,7 +64,7 @@ function Get-OwnedBuildContainer {
         throw "Docker returned an unexpected container identity for '$containerName'."
     }
     $id = "$($result[0])"
-    $result = @(docker container ls --all --no-trunc --filter "id=$id" --filter 'label=creator=AL-Go' --filter "label=al-go.build-id=$env:_ALGoBuildId" --format '{{.ID}}' 2>&1)
+    $result = @(docker container ls --all --no-trunc --filter "id=$id" --filter "label=bccontainerhelper.owner-id=$env:_ALGoBuildId" --format '{{.ID}}' 2>&1)
     if ($LASTEXITCODE -ne 0) {
         throw "Unable to inspect build container '$containerName': $($result -join [Environment]::NewLine)"
     }
@@ -73,106 +74,50 @@ function Get-OwnedBuildContainer {
     return $id
 }
 
-function New-OwnedBuildContainer {
+function Get-BuildContainerParameters {
+    <#
+    .SYNOPSIS
+        Gets native BcContainerHelper parameters that enforce the current job's ownership.
+    .PARAMETER forRemoval
+        Checks ownership support on Remove-BcContainer without requiring the pipeline commands.
+    #>
     param(
-        [Parameter(Mandatory = $true)]
-        [hashtable] $parameters,
-        [scriptblock] $override
+        [switch] $forRemoval
     )
 
-    Get-OwnedBuildContainer -containerName $parameters.containerName | Out-Null
-    $parameters = $parameters.Clone()
-    $additionalParameters = @()
-    if ($parameters.ContainsKey('additionalParameters')) {
-        $additionalParameters += $parameters.additionalParameters
+    $null = Get-BuildContainerName
+    $commands = @('Remove-BcContainer')
+    if (-not $forRemoval) {
+        $commands += @('New-BcContainer', 'Run-AlPipeline')
     }
-    $labels = [ordered]@{
-        'creator' = 'AL-Go'
-        'al-go.build-id' = $env:_ALGoBuildId
-        'al-go.repository' = $env:GITHUB_REPOSITORY
-        'al-go.run-id' = $env:GITHUB_RUN_ID
-        'al-go.run-attempt' = $env:GITHUB_RUN_ATTEMPT
-    }
-    foreach ($key in $labels.Keys) {
-        if ($labels[$key]) {
-            $additionalParameters += "--label `"$key=$($labels[$key])`""
+    foreach ($name in $commands) {
+        $command = Get-Command -Name $name -ErrorAction Stop
+        if (-not $command.Parameters.ContainsKey('containerOwnerId')) {
+            throw "Protected container cleanup requires BcContainerHelper with container ownership support. Update BcContainerHelper before running this build."
         }
     }
-    $parameters['additionalParameters'] = $additionalParameters
-    if ($override) {
-        & $override $parameters
-    }
-    else {
-        New-BcContainer @parameters
-        Invoke-ScriptInBcContainer $parameters.containerName -scriptblock { $ProgressPreference = 'SilentlyContinue' }
-    }
-    if (-not (Get-OwnedBuildContainer -containerName $parameters.containerName)) {
-        throw "Container creation did not produce the assigned AL-Go build container."
+    return @{
+        containerOwnerId = $env:_ALGoBuildId
     }
 }
 
 function Remove-BuildContainer {
     <#
     .SYNOPSIS
-        Removes only a container owned by the current build job.
+        Removes the assigned build container using BcContainerHelper's ownership policy.
     .PARAMETER parameters
         BcContainerHelper removal parameters, including the assigned containerName.
-    .PARAMETER override
-        Optional project removal callback, invoked only after ownership is verified.
     #>
     param(
         [Parameter(Mandatory = $true)]
-        [hashtable] $parameters,
-        [scriptblock] $override
+        [hashtable] $parameters
     )
 
-    if (-not (Get-OwnedBuildContainer -containerName $parameters.containerName)) {
-        Write-Host "Build container '$($parameters.containerName)' is not present. No container resources will be removed."
-        return
+    if ($parameters.containerName -cne (Get-BuildContainerName)) {
+        throw "Container '$($parameters.containerName)' is not assigned to this AL-Go build job."
     }
-    if ($override) {
-        & $override $parameters
-    }
-    else {
-        Remove-BcContainerSession -containerName $parameters.containerName -killPsSessionProcess
-        Remove-BcContainer @parameters
-    }
-    if (Get-OwnedBuildContainer -containerName $parameters.containerName) {
-        throw "Build container '$($parameters.containerName)' still exists after cleanup."
-    }
+    $ownershipParameters = Get-BuildContainerParameters -forRemoval
+    Remove-BcContainer @parameters @ownershipParameters
 }
 
-function Set-BuildContainerOverrides {
-    <#
-    .SYNOPSIS
-        Adds job ownership checks and labels to the pipeline container callbacks.
-    .PARAMETER runAlPipelineParams
-        Pipeline parameters containing any existing project callbacks.
-    #>
-    param(
-        [Parameter(Mandatory = $true)]
-        [hashtable] $runAlPipelineParams
-    )
-
-    Get-OwnedBuildContainer -containerName (Get-BuildContainerName) | Out-Null
-    $createOverride = $null
-    $removeOverride = $null
-    if ($runAlPipelineParams.ContainsKey('NewBcContainer')) {
-        $createOverride = $runAlPipelineParams.NewBcContainer
-    }
-    if ($runAlPipelineParams.ContainsKey('RemoveBcContainer')) {
-        $removeOverride = $runAlPipelineParams.RemoveBcContainer
-    }
-    $createContainer = ${function:New-OwnedBuildContainer}
-    $removeContainer = ${function:Remove-BuildContainer}
-    $runAlPipelineParams['NewBcContainer'] = {
-        param([hashtable] $parameters)
-        & $createContainer -parameters $parameters -override $createOverride
-    }.GetNewClosure()
-    $runAlPipelineParams['RemoveBcContainer'] = {
-        param([hashtable] $parameters)
-        & $removeContainer -parameters $parameters -override $removeOverride
-    }.GetNewClosure()
-}
-
-Export-ModuleMember -Function Initialize-BuildResources, Get-BuildContainerName, Get-OwnedBuildContainer, Remove-BuildContainer, Set-BuildContainerOverrides
+Export-ModuleMember -Function Initialize-BuildResources, Get-BuildContainerName, Get-OwnedBuildContainer, Get-BuildContainerParameters, Remove-BuildContainer

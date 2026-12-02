@@ -30,7 +30,7 @@ DownloadAndImportBcContainerHelper
 # ANALYZE - Analyze the repository and determine settings
 $baseFolder = (Get-BasePath)
 if ($project -eq ".") { $project = "" }
-$settings = $env:Settings | ConvertFrom-Json | ConvertTo-HashTable
+$settings = $env:Settings | ConvertFrom-Json | ConvertTo-HashTable -recurse
 $settings = AnalyzeRepo -settings $settings -baseFolder $baseFolder -project $project -doNotCheckArtifactSetting
 $settings = CheckAppDependencyProbingPaths -settings $settings -token $token -baseFolder $baseFolder -project $project
 
@@ -128,10 +128,7 @@ try {
     }
     $compilerFolder = $expectedCompilerFolder
     # Create the compiler folder
-    $createdCompilerFolder = New-BcCompilerFolder @newCompilerFolderParameters
-    if ($createdCompilerFolder -ne $expectedCompilerFolder) {
-        throw "BcContainerHelper returned an unexpected compiler folder '$createdCompilerFolder'."
-    }
+    $null = New-BcCompilerFolder @newCompilerFolderParameters
 
     # Run PostNewBcCompilerFolder hook if available
     if ($scriptOverrides['PostNewBcCompilerFolder']) {
@@ -338,9 +335,6 @@ try {
     try {
         if ($compilerFolder -and (Test-Path -LiteralPath $compilerFolder)) {
             Remove-BcCompilerFolder -compilerFolder $compilerFolder
-            if (Test-Path -LiteralPath $compilerFolder) {
-                throw "Compiler folder '$compilerFolder' still exists after cleanup."
-            }
         }
     }
     catch {

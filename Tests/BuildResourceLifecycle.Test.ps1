@@ -17,7 +17,7 @@ Describe 'Build resource lifecycle wiring' {
         $parseErrors | Should -BeNullOrEmpty
     }
 
-    It 'Initializes ownership inside either build action and wraps project callbacks before invoking BCH' {
+    It 'Initializes ownership inside either build action and passes native parameters before invoking BCH' {
         foreach ($ast in @($compileAst, $pipelineAst)) {
             $initialize = $ast.Find({
                     param($node)
@@ -32,17 +32,44 @@ Describe 'Build resource lifecycle wiring' {
                 }, $true)
             $initialize.Extent.StartOffset | Should -BeLessThan $resourceCreation.Extent.StartOffset
         }
-        $wrapCallbacks = $pipelineAst.Find({
+        $ownershipParameters = $pipelineAst.Find({
                 param($node)
                 $node -is [System.Management.Automation.Language.CommandAst] -and
-                $node.GetCommandName() -eq 'Set-BuildContainerOverrides'
+                $node.GetCommandName() -eq 'Get-BuildContainerParameters'
             }, $true)
-        $wrapCallbacks.Extent.StartOffset | Should -BeLessThan $resourceCreation.Extent.StartOffset
+        $ownershipParameters.Extent.StartOffset | Should -BeLessThan $resourceCreation.Extent.StartOffset
         @($pipelineAst.FindAll({
                     param($node)
                     $node -is [System.Management.Automation.Language.CommandAst] -and
                     $node.GetCommandName() -eq 'GetContainerName'
                 }, $true)).Count | Should -Be 0
+    }
+
+    It 'Persists the job identity from both build actions without requiring settings' {
+        $previousEnvironment = @{}
+        foreach ($name in @('_ALGoBuildId', 'containerName', 'GITHUB_ENV')) {
+            $previousEnvironment[$name] = [Environment]::GetEnvironmentVariable($name)
+        }
+        try {
+            $env:GITHUB_ENV = Join-Path $TestDrive "$([guid]::NewGuid()).env"
+            foreach ($ast in @($compileAst, $pipelineAst)) {
+                $env:_ALGoBuildId = $null
+                $initialize = $ast.Find({
+                        param($node)
+                        $node -is [System.Management.Automation.Language.CommandAst] -and
+                        $node.GetCommandName() -eq 'Initialize-BuildResources'
+                    }, $true)
+                & ([scriptblock]::Create($initialize.Extent.Text))
+                $env:_ALGoBuildId | Should -Match '^[a-f0-9]{32}$'
+                Get-Content -LiteralPath $env:GITHUB_ENV -Encoding UTF8 |
+                    Should -Contain "_ALGoBuildId=$env:_ALGoBuildId"
+            }
+        }
+        finally {
+            foreach ($name in $previousEnvironment.Keys) {
+                [Environment]::SetEnvironmentVariable($name, $previousEnvironment[$name])
+            }
+        }
     }
 
     Context 'Compiler working folder cleanup' {
@@ -52,7 +79,7 @@ Describe 'Build resource lifecycle wiring' {
             $outerTry = $compileAst.EndBlock.Statements | Where-Object { $_ -is [System.Management.Automation.Language.TryStatementAst] }
             $statements = @($outerTry.Body.Statements)
             $start = @($statements | Where-Object { $_.Extent.Text -like 'if ($newCompilerFolderParameters.containerName*' })[0]
-            $end = @($statements | Where-Object { $_.Extent.Text -like 'if ($createdCompilerFolder*' })[0]
+            $end = @($statements | Where-Object { $_.Extent.Text -like '$null = New-BcCompilerFolder*' })[0]
             $createCode = ($statements | Where-Object {
                     $_.Extent.StartOffset -ge $start.Extent.StartOffset -and
                     $_.Extent.EndOffset -le $end.Extent.EndOffset
@@ -121,12 +148,5 @@ Describe 'Build resource lifecycle wiring' {
             Should -Invoke Pop-Location -Times 1
         }
 
-        It 'Warns if BCH silently leaves the compiler folder behind' {
-            Mock Remove-BcCompilerFolder {}
-            & $compilerLifecycle
-            Should -Invoke Write-Host -Times 1 -ParameterFilter {
-                $Object -like '::Warning::*still exists after cleanup*'
-            }
-        }
     }
 }

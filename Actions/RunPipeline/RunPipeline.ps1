@@ -122,6 +122,7 @@ try {
     $containerName = Get-BuildContainerName
     Import-Module (Join-Path $PSScriptRoot '..\TelemetryHelper.psm1' -Resolve)
     DownloadAndImportBcContainerHelper
+    $containerOwnershipParameters = Get-BuildContainerParameters
     Import-Module (Join-Path -Path $PSScriptRoot -ChildPath "..\DetermineProjectsToBuild\DetermineProjectsToBuild.psm1" -Resolve) -DisableNameChecking
 
     if ($isWindows) {
@@ -172,7 +173,7 @@ try {
     $workflowName = "$env:GITHUB_WORKFLOW".Trim()
 
     Write-Host "use settings and secrets"
-    $settings = $env:Settings | ConvertFrom-Json | ConvertTo-HashTable
+    $settings = $env:Settings | ConvertFrom-Json | ConvertTo-HashTable -recurse
     # ENV:Secrets is not set when running Pull_Request trigger
     if ($env:Secrets) {
         $secrets = $env:Secrets | ConvertFrom-Json | ConvertTo-HashTable
@@ -417,7 +418,7 @@ try {
     $scriptOverrides.Keys | ForEach-Object { Trace-Information -Message "Using override for $_" }
     $runAlPipelineParams += $scriptOverrides
 
-    Set-BuildContainerOverrides -runAlPipelineParams $runAlPipelineParams
+    $runAlPipelineParams += $containerOwnershipParameters
 
     if ($runAlPipelineParams.Keys -notcontains 'ImportTestDataInBcContainer') {
         if (($settings.configPackages) -or ($settings.Keys | Where-Object { $_ -like 'configPackages.*' })) {
