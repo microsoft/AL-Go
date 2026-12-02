@@ -1,5 +1,7 @@
 ### Issues
 
+- Issue 2452 - Fail the signing action when the signing tool returns a nonzero exit code for Trusted Signing or Azure Key Vault signing.
+
 - Issue 2405 - Fix AppSource publishing failures reporting duplicate extension IDs when multiple versions of the same dependency are included. Only the highest included version is submitted.
 
 ## v10.1
