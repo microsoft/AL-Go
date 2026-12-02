@@ -172,6 +172,12 @@ try {
 
     Write-Host "use settings and secrets"
     $settings = $env:Settings | ConvertFrom-Json | ConvertTo-HashTable
+    $mergeQueueBaseline = $null
+    if ($env:GITHUB_EVENT_NAME -eq 'pull_request' -and $env:_ALGoMergeQueueBaseline -and $settings.incrementalBuilds.useMergeQueueBaseline) {
+        $mergeQueueBaseline = $env:_ALGoMergeQueueBaseline | ConvertFrom-Json | ConvertTo-HashTable -recurse
+        $baselineWorkflowRunId = $mergeQueueBaseline.runId
+        $baselineWorkflowSHA = $mergeQueueBaseline.sha
+    }
     # ENV:Secrets is not set when running Pull_Request trigger
     if ($env:Secrets) {
         $secrets = $env:Secrets | ConvertFrom-Json | ConvertTo-HashTable
@@ -243,7 +249,9 @@ try {
     if ((-not $settings.workspaceCompilation.enabled) -and $baselineWorkflowSHA -and $baselineWorkflowRunId -ne '0' -and $settings.incrementalBuilds.mode -eq 'modifiedApps') {
         # Incremental builds are enabled and we are only building modified apps
         try {
-            $modifiedFiles = @(Get-ModifiedFiles -baselineSHA $baselineWorkflowSHA)
+            $diffParameters = @{ baselineSHA = $baselineWorkflowSHA }
+            if ($mergeQueueBaseline) { $diffParameters.headSHA = $mergeQueueBaseline.mergeSHA }
+            $modifiedFiles = @(Get-ModifiedFiles @diffParameters)
             OutputMessageAndArray -message "Modified files" -arrayOfStrings $modifiedFiles
             $buildAll = Get-BuildAllApps -baseFolder $baseFolder -project $project -modifiedFiles $modifiedFiles
         }

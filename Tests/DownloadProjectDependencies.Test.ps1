@@ -11,6 +11,153 @@ $errorActionPreference = "Stop"; $ProgressPreference = "SilentlyContinue"; Set-S
 # Import the module
 Import-Module (Join-Path $PSScriptRoot "../Actions/DownloadProjectDependencies/DownloadProjectDependencies.psm1" -Resolve) -Force
 
+Describe "Merge-queue PR baseline selection" {
+    BeforeAll {
+        Import-Module (Join-Path $PSScriptRoot '../Actions/.Modules/AlToolHelper.psm1') -DisableNameChecking
+    }
+    BeforeEach {
+        $script:savedQueueEnvironment = @{}
+        foreach ($name in @('GITHUB_EVENT_NAME', 'GITHUB_EVENT_PATH', 'GITHUB_SHA', 'GITHUB_REPOSITORY', 'GITHUB_API_URL', 'GITHUB_RUN_NUMBER')) {
+            $script:savedQueueEnvironment[$name] = [Environment]::GetEnvironmentVariable($name)
+        }
+        $env:GITHUB_EVENT_NAME = 'pull_request'
+        $env:GITHUB_EVENT_PATH = Join-Path $TestDrive 'event.json'
+        $env:GITHUB_SHA = 'merge'
+        $env:GITHUB_REPOSITORY = 'test/repo'
+        $env:GITHUB_API_URL = 'https://api.github.com'
+        $env:GITHUB_RUN_NUMBER = '20'
+        '{"pull_request":{"head":{"sha":"pr-head"}}}' | Set-Content $env:GITHUB_EVENT_PATH -Encoding UTF8
+        New-Item (Join-Path $TestDrive 'P\App') -ItemType Directory -Force | Out-Null
+        '{"id":"app-id","version":"1.0.0.0"}' | Set-Content (Join-Path $TestDrive 'P\App\app.json') -Encoding UTF8
+        New-Item (Join-Path $TestDrive 'packages') -ItemType Directory -Force | Out-Null
+        Set-Content (Join-Path $TestDrive 'packages\app.app') '' -Encoding UTF8
+        $script:queueSettings = @{
+            incrementalBuilds = @{ useMergeQueueBaseline = $true; onPull_Request = $true; mode = 'modifiedApps'; retentionDays = 7 }
+            appFolders = @('App'); testFolders = @(); bcptTestFolders = @(); doNotBuildTests = $false
+            appBuild = [int32]::MaxValue; appRevision = 20; generateDependencyArtifact = $false
+        }
+        $script:queueParameters = @{ token = 'dummy'; baseFolder = $TestDrive; project = 'P'; buildMode = 'Default'; projectDependencies = @{}; settings = $script:queueSettings }
+        Mock RunAndCheck -ModuleName DownloadProjectDependencies {
+            if ($args -contains 'rev-parse') { return 'merge' }
+            @('tree tree-sha', 'parent target-parent', 'parent pr-head')
+        }
+        Mock FindSuccessfulMergeQueueRun -ModuleName DownloadProjectDependencies { @{ id = 42; head_sha = 'target-parent' } }
+        Mock ResolveProjectFolders -ModuleName DownloadProjectDependencies {}
+        Mock NewTemporaryFolder -ModuleName DownloadProjectDependencies { (New-Item (Join-Path $TestDrive 'preflight') -ItemType Directory -Force).FullName }
+        Mock GetArtifactsFromWorkflowRun -ModuleName DownloadProjectDependencies { @{ id = 1; name = "$projects-$mask" } }
+        Mock DownloadArtifact -ModuleName DownloadProjectDependencies { Join-Path $TestDrive 'packages' }
+        Mock GetAlToolPath -ModuleName DownloadProjectDependencies { 'altool' }
+        Mock Get-AlAppManifest -ModuleName DownloadProjectDependencies { @{ id = 'app-id'; version = '1.0.2147483647.19' } }
+    }
+    AfterEach {
+        foreach ($name in $script:savedQueueEnvironment.Keys) {
+            [Environment]::SetEnvironmentVariable($name, $script:savedQueueEnvironment[$name])
+        }
+    }
+
+    It 'selects a coherent run and SHA for a project without tests, using the exact test-merge first parent' {
+        $baseline = Get-MergeQueueBaseline @queueParameters
+        $baseline.runId | Should -Be '42'
+        $baseline.sha | Should -Be 'target-parent'
+        $baseline.mergeSHA | Should -Be 'merge'
+        Should -Invoke FindSuccessfulMergeQueueRun -ModuleName DownloadProjectDependencies -Times 1 -Exactly -ParameterFilter { $headSHA -eq 'target-parent' }
+        Should -Invoke GetArtifactsFromWorkflowRun -ModuleName DownloadProjectDependencies -Times 0 -Exactly -ParameterFilter { $mask -eq 'TestApps' }
+        Should -Invoke GetArtifactsFromWorkflowRun -ModuleName DownloadProjectDependencies -Times 1 -Exactly -ParameterFilter { $mask -eq 'BuildOutput' }
+    }
+
+    It 'does not discover queue runs outside opt-in PR app-level incremental builds: <case>' -TestCases @(
+        @{ case = 'disabled' }, @{ case = 'push' }, @{ case = 'merge_group' }, @{ case = 'pull_request_target' },
+        @{ case = 'full-build' }, @{ case = 'modifiedProjects' }
+    ) {
+        param($case)
+        switch ($case) {
+            'disabled' { $queueSettings.incrementalBuilds.useMergeQueueBaseline = $false }
+            'full-build' { $queueSettings.incrementalBuilds.onPull_Request = $false }
+            'modifiedProjects' { $queueSettings.incrementalBuilds.mode = $case }
+            default { $env:GITHUB_EVENT_NAME = $case }
+        }
+        Get-MergeQueueBaseline @queueParameters | Should -BeNullOrEmpty
+        Should -Invoke FindSuccessfulMergeQueueRun -ModuleName DownloadProjectDependencies -Times 0 -Exactly
+    }
+
+    It 'rejects a head-only, stale or unrelated merge checkout: <case>' -TestCases @(
+        @{ case = 'head-only' }, @{ case = 'stale' }, @{ case = 'unrelated' }
+    ) {
+        param($case)
+        if ($case -eq 'stale') { $env:GITHUB_SHA = 'another-merge' }
+        if ($case -eq 'unrelated') {
+            '{"pull_request":{"head":{"sha":"another-head"}}}' | Set-Content $env:GITHUB_EVENT_PATH -Encoding UTF8
+        }
+        if ($case -eq 'head-only') {
+            Mock RunAndCheck -ModuleName DownloadProjectDependencies {
+                if ($args -contains 'rev-parse') { return 'merge' }
+                'parent target-parent'
+            }
+        }
+        Get-MergeQueueBaseline @queueParameters | Should -BeNullOrEmpty
+        Should -Invoke FindSuccessfulMergeQueueRun -ModuleName DownloadProjectDependencies -Times 0 -Exactly
+    }
+
+    It 'keeps CI/CD when no successful exact-SHA queue run exists' {
+        Mock FindSuccessfulMergeQueueRun -ModuleName DownloadProjectDependencies {}
+        Get-MergeQueueBaseline @queueParameters | Should -BeNullOrEmpty
+        Should -Invoke GetArtifactsFromWorkflowRun -ModuleName DownloadProjectDependencies -Times 0 -Exactly
+    }
+
+    It 'keeps CI/CD for missing or expired required artifacts: <mask>' -TestCases @(
+        @{ mask = 'Apps' }, @{ mask = 'TestApps' }, @{ mask = 'BuildOutput' }, @{ mask = 'CleanApps' }
+    ) {
+        param($mask)
+        $script:missingQueueMask = $mask
+        if ($mask -eq 'TestApps') { $queueSettings.testFolders = @('Tests') }
+        if ($mask -eq 'CleanApps') { $queueParameters.buildMode = 'Clean' }
+        Mock GetArtifactsFromWorkflowRun -ModuleName DownloadProjectDependencies {
+            if ($mask -ne $script:missingQueueMask) { @{ id = 1; name = "$projects-$mask" } }
+        }
+        Get-MergeQueueBaseline @queueParameters | Should -BeNullOrEmpty
+    }
+
+    It 'keeps CI/CD when a dependency project is absent from the queue' {
+        $queueParameters.projectDependencies = @{ P = @('OtherCountry') }
+        Mock ReadSettings -ModuleName DownloadProjectDependencies { $script:queueSettings + @{ buildModes = @('Default'); runNumberOffset = 0 } }
+        Mock GetArtifactsFromWorkflowRun -ModuleName DownloadProjectDependencies {} -ParameterFilter { $projects -eq 'OtherCountry' }
+        Get-MergeQueueBaseline @queueParameters | Should -BeNullOrEmpty
+    }
+
+    It 'supports test-only projects without requiring an Apps artifact' {
+        $queueSettings.appFolders = @()
+        $queueSettings.testFolders = @('App')
+        (Get-MergeQueueBaseline @queueParameters).runId | Should -Be '42'
+        Should -Invoke GetArtifactsFromWorkflowRun -ModuleName DownloadProjectDependencies -Times 0 -Exactly -ParameterFilter { $mask -eq 'Apps' }
+        Should -Invoke GetArtifactsFromWorkflowRun -ModuleName DownloadProjectDependencies -Times 1 -Exactly -ParameterFilter { $mask -eq 'TestApps' }
+    }
+
+    It 'rejects a newer package on an old PR rerun, but accepts a lower queue offset' {
+        Mock Get-AlAppManifest -ModuleName DownloadProjectDependencies { @{ id = 'app-id'; version = '1.0.2147483647.21' } }
+        Get-MergeQueueBaseline @queueParameters | Should -BeNullOrEmpty
+        $queueSettings.appRevision = 60020
+        (Get-MergeQueueBaseline @queueParameters).runId | Should -Be '42'
+    }
+
+    It 'rejects missing packages and propagates unexpected download failures' {
+        Mock Get-AlAppManifest -ModuleName DownloadProjectDependencies { @{ id = 'other-id'; version = '1.0.2147483647.19' } }
+        Get-MergeQueueBaseline @queueParameters | Should -BeNullOrEmpty
+        Mock DownloadArtifact -ModuleName DownloadProjectDependencies { throw 'Download failed' }
+        { Get-MergeQueueBaseline @queueParameters } | Should -Throw 'Download failed'
+    }
+
+    It 'does not let an older duplicate package hide a newer incompatible version' {
+        Set-Content (Join-Path $TestDrive 'packages\older.app') '' -Encoding UTF8
+        $script:manifestRead = 0
+        Mock Get-AlAppManifest -ModuleName DownloadProjectDependencies {
+            $script:manifestRead++
+            if ($script:manifestRead -eq 1) { return @{ id = 'app-id'; version = '1.0.2147483647.21' } }
+            @{ id = 'app-id'; version = '1.0.2147483647.19' }
+        }
+        Get-MergeQueueBaseline @queueParameters | Should -BeNullOrEmpty
+    }
+}
+
 Describe "DownloadProjectDependencies - Test-IsZipFile Tests" {
     BeforeEach {
         [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseDeclaredVarsMoreThanAssignments', 'testFolder', Justification = 'False positive.')]
