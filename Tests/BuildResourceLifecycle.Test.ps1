@@ -93,7 +93,7 @@ Describe 'Build resource lifecycle wiring' {
             }
             Mock Remove-BcCompilerFolder { Remove-Item -LiteralPath $compilerFolder -Recurse -Force }
             Mock Pop-Location {}
-            Mock Write-Host {}
+            Mock OutputWarning {}
         }
 
         It 'Removes only the assigned compiler folder after compilation completes' {
@@ -133,7 +133,7 @@ Describe 'Build resource lifecycle wiring' {
             }
             Mock Remove-BcCompilerFolder { throw 'folder locked' }
             { & $compilerLifecycle } | Should -Throw '*compiler extraction failed*'
-            Should -Invoke Write-Host -Times 1 -ParameterFilter { $Object -like '::Warning::*folder locked*' }
+            Should -Invoke OutputWarning -Times 1 -ParameterFilter { $message -like 'Compiler folder cleanup failed:*folder locked*' }
             Should -Invoke Pop-Location -Times 1
         }
 

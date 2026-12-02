@@ -118,6 +118,7 @@ try {
         & $scriptOverrides['PreNewBcCompilerFolder'] -parameters $newCompilerFolderParameters
     }
 
+    # Only the PreNewBcCompilerFolder override can change the assigned name.
     if ($newCompilerFolderParameters.containerName -cne "$($containerName)compiler") {
         throw "PreNewBcCompilerFolder must preserve the compiler folder name assigned to this build job."
     }
@@ -337,7 +338,7 @@ try {
         }
     }
     catch {
-        Write-Host "::Warning::Compiler folder cleanup failed: $($_.Exception.Message)"
+        OutputWarning -message "Compiler folder cleanup failed: $($_.Exception.Message)"
     }
     finally {
         Pop-Location
