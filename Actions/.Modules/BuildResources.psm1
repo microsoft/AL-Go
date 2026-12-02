@@ -8,15 +8,7 @@ function Get-BuildContainerName {
     if ($env:_ALGoBuildId -cnotmatch '^[a-f0-9]{32}$') {
         throw "The AL-Go build resource identity is missing or invalid. Initialize build resources before creating a container."
     }
-    # Encode 64 random GUID bits in base 36 to stay within the Windows hostname limit.
-    $randomHex = $env:_ALGoBuildId.Substring(0, 8) + $env:_ALGoBuildId.Substring(24, 8)
-    $number = [bigint]::Parse("0$randomHex", [Globalization.NumberStyles]::HexNumber)
-    $suffix = ''
-    do {
-        $suffix = '0123456789abcdefghijklmnopqrstuvwxyz'[[int]($number % 36)] + $suffix
-        $number = [bigint]::Divide($number, 36)
-    } while ($number -gt 0)
-    return "bc$($suffix.PadLeft(13, '0'))"
+    return "bc$($env:_ALGoBuildId.Substring(0, 12))"
 }
 
 function Initialize-BuildResources {

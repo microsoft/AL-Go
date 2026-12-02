@@ -30,7 +30,7 @@ DownloadAndImportBcContainerHelper
 # ANALYZE - Analyze the repository and determine settings
 $baseFolder = (Get-BasePath)
 if ($project -eq ".") { $project = "" }
-$settings = $env:Settings | ConvertFrom-Json | ConvertTo-HashTable -recurse
+$settings = $env:Settings | ConvertFrom-Json | ConvertTo-HashTable
 $settings = AnalyzeRepo -settings $settings -baseFolder $baseFolder -project $project -doNotCheckArtifactSetting
 $settings = CheckAppDependencyProbingPaths -settings $settings -token $token -baseFolder $baseFolder -project $project
 

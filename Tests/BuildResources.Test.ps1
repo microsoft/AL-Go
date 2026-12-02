@@ -57,7 +57,7 @@ Describe 'Build resource ownership' {
             $id = $env:_ALGoBuildId
             $name = Get-BuildContainerName
             $id | Should -Match '^[a-f0-9]{32}$'
-            $name | Should -Match '^bc[a-z0-9]{13}$'
+            $name | Should -Match '^bc[a-f0-9]{12}$'
             $env:containerName | Should -BeExactly $name
             Get-Content -LiteralPath $env:GITHUB_ENV -Encoding UTF8 | Should -Contain "_ALGoBuildId=$id"
             Get-Content -LiteralPath $env:GITHUB_ENV -Encoding UTF8 | Should -Contain "containerName=$name"
@@ -125,6 +125,18 @@ Describe 'Build resource ownership' {
             Get-OwnedBuildContainer -containerName (Get-BuildContainerName) | Should -BeExactly ('a' * 64)
             $script:containerOwnerId = $env:_ALGoBuildId.ToUpperInvariant()
             { Get-OwnedBuildContainer -containerName (Get-BuildContainerName) } | Should -Throw '*does not belong*'
+        }
+
+        It 'Rejects another full owner ID even when shortened container names collide' {
+            $env:_ALGoBuildId = '0123456789ab' + ('0' * 20)
+            Initialize-BuildResources
+            $firstName = Get-BuildContainerName
+            $script:containerExists = $true
+            $script:containerOwnerId = $env:_ALGoBuildId
+            $env:_ALGoBuildId = '0123456789ab' + ('f' * 20)
+            Initialize-BuildResources
+            Get-BuildContainerName | Should -BeExactly $firstName
+            { Get-OwnedBuildContainer -containerName $firstName } | Should -Throw '*does not belong*'
         }
 
         It 'Delegates removal and ownership enforcement to native BCH' {
