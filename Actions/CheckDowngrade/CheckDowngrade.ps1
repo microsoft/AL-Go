@@ -58,8 +58,10 @@ foreach ($secretName in "$($envName)-AuthContext", "$($envName)_AuthContext", "A
     }
 }
 if (-not $authContext) {
+     # Device codes are single-use: redeeming one here would make the Deploy action's authentication fail
      if ($env:deviceCode) {
-         $authContext = "{""deviceCode"":""$($env:deviceCode)""}"
+         OutputNotice -message "Standalone downgrade check skipped for environment '$environmentName' because device-code authentication must be completed by Deploy; Deploy will enforce the downgrade check."
+         return
      }
      # Mirror Deploy.ps1: CD silently skips environments without AuthContext unless continuousDeployment is set
      elseif ($type -eq 'CD' -and -not ($deploymentSettings.ContainsKey('continuousDeployment') -and $deploymentSettings.continuousDeployment)) {

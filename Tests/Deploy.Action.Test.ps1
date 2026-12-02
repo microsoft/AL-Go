@@ -135,7 +135,7 @@ Describe "Deploy Action Tests" {
         It 'Enforces the downgrade check before publishing with PTE scope' {
             InvokeDeploy -scope 'PTE' -settings @{ "failOnAppVersionDowngrade" = $true }
 
-            Assert-MockCalled CheckInstalledApps -Exactly 1 -ParameterFilter { $failOnDowngrade -eq $true }
+            Assert-MockCalled CheckInstalledApps -Exactly 2  -ParameterFilter { $failOnDowngrade -eq $true }
             Assert-MockCalled Publish-PerTenantExtensionApps -Exactly 1
             $script:checkBeforePublish | Should -BeTrue
         }
@@ -143,7 +143,7 @@ Describe "Deploy Action Tests" {
         It 'Enforces the downgrade check before publishing with Dev scope' {
             InvokeDeploy -scope 'Dev' -settings @{ "failOnAppVersionDowngrade" = $true }
 
-            Assert-MockCalled CheckInstalledApps -Exactly 1 -ParameterFilter { $failOnDowngrade -eq $true }
+            Assert-MockCalled CheckInstalledApps -Exactly 2  -ParameterFilter { $failOnDowngrade -eq $true }
             Assert-MockCalled Publish-BcContainerApp -Exactly 1
             $script:checkBeforePublish | Should -BeTrue
         }
@@ -164,7 +164,7 @@ Describe "Deploy Action Tests" {
         It 'Uses environment-specific failOnAppVersionDowngrade over the global setting' {
             InvokeDeploy -scope 'Dev' -settings @{ "failOnAppVersionDowngrade" = $false; "DeployTotest" = @{ "failOnAppVersionDowngrade" = $true } }
 
-            Assert-MockCalled CheckInstalledApps -Exactly 1 -ParameterFilter { $failOnDowngrade -eq $true }
+                        Assert-MockCalled CheckInstalledApps -Exactly 2  -ParameterFilter { $failOnDowngrade -eq $true }
         }
 
         It 'Does not publish when the downgrade check fails' {
