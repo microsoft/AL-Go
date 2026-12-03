@@ -131,7 +131,22 @@ It is recommended to prefix your workflows with `my`, `our`, your name or your o
 
 Most AL-Go workflows can be called as [reusable workflows](https://docs.github.com/en/actions/sharing-automations/reusing-workflows) (`workflow_call`) from your own custom workflows. This allows you to orchestrate AL-Go workflows, for example to create a release, publish it and increment the version number in one run, with approval gates in between. The orchestration logic lives in your own workflow, AL-Go only exposes the building blocks.
 
-The following workflows can be called: CI/CD, Create Release, Create Online Dev. Environment, Deploy Reference Documentation, Increment Version Number, Publish To AppSource (AppSource apps), Publish To Environment, Pull Power Platform changes and Push Power Platform changes (Per Tenant Extensions), Test Current, Test Next Minor, Test Next Major, Troubleshooting and Update AL-Go System Files.
+The following workflows can be called:
+
+- CI/CD
+- Create Release
+- Create Online Dev. Environment
+- Deploy Reference Documentation
+- Increment Version Number
+- Publish To AppSource (AppSource apps)
+- Publish To Environment
+- Pull Power Platform changes (Per Tenant Extensions)
+- Push Power Platform changes (Per Tenant Extensions)
+- Test Current
+- Test Next Minor
+- Test Next Major
+- Troubleshooting
+- Update AL-Go System Files
 
 The Pull Request Handler and the Create App, Create Test App, Create Performance Test App and Add existing app or test app workflows cannot be called. The Pull Request Handler depends on the pull request event, and the others are one-time scaffolding operations.
 
