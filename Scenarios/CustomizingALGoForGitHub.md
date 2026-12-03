@@ -148,7 +148,7 @@ The following workflows can be called:
 - Troubleshooting
 - Update AL-Go System Files
 
-The Pull Request Handler and the Create App, Create Test App, Create Performance Test App and Add existing app or test app workflows cannot be called. The Pull Request Handler depends on the pull request event, and the others are one-time scaffolding operations.
+The Pull Request Handler, Copilot PR Review, Copilot PR Review Runner, Create App, Create Test App, Create Performance Test App and Add existing app or test app workflows cannot be called. The Pull Request Handler and the Copilot PR Review workflows depend on the pull request (or workflow run) event that triggered them, and the others are one-time scaffolding operations.
 
 When calling an AL-Go workflow:
 
