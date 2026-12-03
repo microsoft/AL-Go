@@ -1,3 +1,7 @@
+### AL-Go settings schema
+
+The settings schema now recognizes `enableAppSourceCop`, `enablePerTenantExtensionCop`, `CICDPushBranches`, `CICDPullRequestBranches`, `BcContainerHelperVersion`, `trustedNuGetFeeds`, `ConditionalSettings`, `workflowSchedule`, and `workflowConcurrency`.
+
 ### Issues
 
 - Issue 2405 - Fix AppSource publishing failures reporting duplicate extension IDs when multiple versions of the same dependency are included. Only the highest included version is submitted.
