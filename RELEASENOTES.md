@@ -2,6 +2,10 @@
 
 Custom template repositories can now be chained to any depth. Update AL-Go System Files downloads only the directly configured template and uses its checked-in workflows/files and flattened inherited settings snapshot, so ancestor-added jobs remain present. Effective `protectedSettings` and `overwriteSettings` are retained, and ordered conditional rules are evaluated after flattened values in the consuming repository. Duplicate custom job names between the direct template and the repository fail with a descriptive error. See [Multi-level template inheritance](Scenarios/CustomizingALGoForGitHub.md#multi-level-template-inheritance).
 
+### Issues
+
+- Issue 2405 - Fix AppSource publishing failures reporting duplicate extension IDs when multiple versions of the same dependency are included. Only the highest included version is submitted.
+
 ## v10.1
 
 ### Optional draft PR build skipping
