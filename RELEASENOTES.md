@@ -4,6 +4,10 @@ The new `optionalPatternsForPrValidation` setting (default `[]`) lets PTE and Ap
 
 The PullRequestStatusCheck action exposes `failedOptionalJobs`, a JSON array of failed optional build job names (`[]` when none qualify), for consumption by later steps or via job outputs. The output is also written when required job failures cause the check to fail.
 
+### Issues
+
+- Issue 2405 - Fix AppSource publishing failures reporting duplicate extension IDs when multiple versions of the same dependency are included. Only the highest included version is submitted.
+
 ## v10.1
 
 ### Optional draft PR build skipping
