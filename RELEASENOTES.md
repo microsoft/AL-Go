@@ -2,6 +2,10 @@
 
 The new `CheckDowngrade` action can fail a workflow when an app artifact has a lower version than the corresponding app installed in a Business Central environment. The check is opt-in through the [`failOnAppVersionDowngrade`](https://aka.ms/algosettings#failOnAppVersionDowngrade) setting, which can be set in repository/project settings or per environment in `DeployTo<environmentName>`. When enabled, the CI/CD and Publish To Environment workflows run the check before deploying to the environment. The `Deploy` action re-validates installed versions before installing or upgrading dependencies (so a downgrade never leaves the environment partially changed) and again immediately before publishing (for both Dev and PTE scopes), so a higher version installed by a concurrent run after the initial check still fails the deployment. The check is skipped for environments deployed using a custom `.github/DeployTo<EnvironmentType>.ps1` script.
 
+### Issues
+
+- Issue 2405 - Fix AppSource publishing failures reporting duplicate extension IDs when multiple versions of the same dependency are included. Only the highest included version is submitted.
+
 ## v10.1
 
 ### Optional draft PR build skipping
