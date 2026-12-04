@@ -1,3 +1,7 @@
+### Job-owned cleanup on shared self-hosted runners
+
+Build jobs now use unique resource names and job-specific cleanup to avoid removing another job's containers or compiler folders. Automatic stopped-container maintenance is restricted to AL-Go-labeled containers, using `cacheKeepDays` retention. See [shared-host cleanup](Scenarios/SelfHostedGitHubRunner.md#shared-host-resource-ownership-and-cleanup).
+
 ### PTE deployment on BC 29 and later
 
 AL-Go now uses the Admin Center API for PTE deployment on BC 29 and later. Earlier versions continue using Automation; on BC 29+, an initial authentication or authorization failure falls back to Automation with a warning.
@@ -21,6 +25,12 @@ Optional repository settings below show the defaults; ordinary deployments need 
 ```
 
 ### Issues
+
+- Issue 2453 - Prevent parallel build modes from sharing container names or removing each other's containers.
+
+- Issue 2416 - Prevent compiler-only build cleanup from removing another build mode's container on a shared Docker host.
+
+- Issue 1675 - Preserve unrelated stopped Business Central containers during cache maintenance on self-hosted runners.
 
 - Issue 2405 - Fix AppSource publishing failures reporting duplicate extension IDs when multiple versions of the same dependency are included. Only the highest included version is submitted.
 
