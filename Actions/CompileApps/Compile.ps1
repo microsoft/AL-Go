@@ -127,6 +127,8 @@ try {
         throw "Compiler folder '$expectedCompilerFolder' already exists. It will not be replaced."
     }
     $compilerFolder = $expectedCompilerFolder
+    $env:_ALGoCleanCompilerFolder = 'true'
+    Add-Content -Encoding UTF8 -LiteralPath $env:GITHUB_ENV -Value "_ALGoCleanCompilerFolder=true"
     # Create the compiler folder
     $null = New-BcCompilerFolder @newCompilerFolderParameters
 
@@ -332,15 +334,5 @@ try {
         -baselineWorkflowRunId $baselineWorkflowRunId `
         -prBuildOutputFile (Join-Path $projectFolder "BuildOutput.txt")
 } finally {
-    try {
-        if ($compilerFolder -and (Test-Path -LiteralPath $compilerFolder)) {
-            Remove-BcCompilerFolder -compilerFolder $compilerFolder
-        }
-    }
-    catch {
-        OutputWarning -message "Compiler folder cleanup failed: $($_.Exception.Message)"
-    }
-    finally {
-        Pop-Location
-    }
+    Pop-Location
 }

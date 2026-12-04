@@ -30,6 +30,10 @@ Describe "PipelineCleanup Action Tests" {
                 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'containerName', Justification = 'Mock parameter matches the BCH command.')]
                 param($containerName)
             }
+            function Remove-BcCompilerFolder {
+                [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'compilerFolder', Justification = 'Mock parameter matches the BCH command.')]
+                param($compilerFolder)
+            }
             $tokens = $null
             $parseErrors = $null
             $ast = [System.Management.Automation.Language.Parser]::ParseFile($scriptPath, [ref] $tokens, [ref] $parseErrors)
@@ -43,16 +47,23 @@ Describe "PipelineCleanup Action Tests" {
 
         BeforeEach {
             $script:previousBuildId = $env:_ALGoBuildId
+            $script:previousCleanCompilerFolder = $env:_ALGoCleanCompilerFolder
             $env:_ALGoBuildId = [guid]::NewGuid().ToString('N')
+            $env:_ALGoCleanCompilerFolder = $null
+            [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseDeclaredVarsMoreThanAssignments', 'bcContainerHelperConfig', Justification = 'Used by the extracted cleanup action and test cases.')]
+            $bcContainerHelperConfig = @{ hostHelperFolder = (Join-Path $TestDrive ([guid]::NewGuid().ToString())) }
             [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseDeclaredVarsMoreThanAssignments', 'project', Justification = 'Used by the extracted cleanup action.')]
             $project = '.'
             Mock DownloadAndImportBcContainerHelper {}
             Mock Remove-BcContainer {}
+            Mock Remove-BcCompilerFolder { Remove-Item -LiteralPath $compilerFolder -Recurse -Force }
             Mock Write-Host {}
+            Mock OutputWarning {}
         }
 
         AfterEach {
             $env:_ALGoBuildId = $script:previousBuildId
+            $env:_ALGoCleanCompilerFolder = $script:previousCleanCompilerFolder
         }
 
         It 'Skips without generating an identity or downloading BCH when the build never started' {
@@ -60,6 +71,7 @@ Describe "PipelineCleanup Action Tests" {
             & $cleanup
             Should -Invoke DownloadAndImportBcContainerHelper -Times 0
             Should -Invoke Remove-BcContainer -Times 0
+            Should -Invoke Remove-BcCompilerFolder -Times 0
             Should -Invoke Write-Host -Times 1 -ParameterFilter { $Object -like '*Skipping container cleanup*' }
             $env:_ALGoBuildId | Should -BeNullOrEmpty
         }
@@ -71,12 +83,65 @@ Describe "PipelineCleanup Action Tests" {
             }
         }
 
-        It 'Logs cleanup failures without warning annotations or failing the job' {
+        It 'Warns about container cleanup failures without failing the job' {
             Mock Remove-BcContainer { throw 'Docker unavailable' }
             { & $cleanup } | Should -Not -Throw
-            Should -Invoke Write-Host -Times 1 -ParameterFilter {
-                $Object -eq 'Pipeline Cleanup failed: Docker unavailable'
+            Should -Invoke OutputWarning -Times 1 -ParameterFilter {
+                $message -eq 'Container cleanup failed: Docker unavailable'
             }
+        }
+
+        It 'Removes only the compiler folder derived from this job identity when cleanup is enabled' {
+            $env:_ALGoCleanCompilerFolder = 'true'
+            $expected = Join-Path $bcContainerHelperConfig.hostHelperFolder "compiler\$(GetContainerName)compiler"
+            $otherFolder = Join-Path $bcContainerHelperConfig.hostHelperFolder 'compiler\another-job'
+            New-Item -Path $expected, $otherFolder -ItemType Directory -Force | Out-Null
+            & $cleanup
+            $expected | Should -Not -Exist
+            $otherFolder | Should -Exist
+            Should -Invoke Remove-BcCompilerFolder -Times 1 -Exactly -ParameterFilter {
+                $compilerFolder -ceq $expected
+            }
+        }
+
+        It 'Does not remove a compiler folder when cleanup is not enabled (<Flag>)' -TestCases @(
+            @{ Flag = $null }
+            @{ Flag = 'false' }
+        ) {
+            param($Flag)
+            $env:_ALGoCleanCompilerFolder = $Flag
+            $existing = Join-Path $bcContainerHelperConfig.hostHelperFolder "compiler\$(GetContainerName)compiler"
+            New-Item -Path $existing -ItemType Directory -Force | Out-Null
+            & $cleanup
+            $existing | Should -Exist
+            Should -Invoke Remove-BcCompilerFolder -Times 0
+        }
+
+        It 'Cleans the compiler folder even if container removal fails' {
+            $env:_ALGoCleanCompilerFolder = 'true'
+            $expected = Join-Path $bcContainerHelperConfig.hostHelperFolder "compiler\$(GetContainerName)compiler"
+            New-Item -Path $expected -ItemType Directory -Force | Out-Null
+            Mock Remove-BcContainer { throw 'Docker unavailable' }
+            { & $cleanup } | Should -Not -Throw
+            $expected | Should -Not -Exist
+            Should -Invoke OutputWarning -Times 1 -ParameterFilter { $message -eq 'Container cleanup failed: Docker unavailable' }
+        }
+
+        It 'Skips an already removed compiler folder' {
+            $env:_ALGoCleanCompilerFolder = 'true'
+            & $cleanup
+            Should -Invoke Remove-BcCompilerFolder -Times 0
+        }
+
+        It 'Reports compiler cleanup failure without failing the job or hiding a container failure' {
+            $env:_ALGoCleanCompilerFolder = 'true'
+            $expected = Join-Path $bcContainerHelperConfig.hostHelperFolder "compiler\$(GetContainerName)compiler"
+            New-Item -Path $expected -ItemType Directory -Force | Out-Null
+            Mock Remove-BcContainer { throw 'Docker unavailable' }
+            Mock Remove-BcCompilerFolder { throw 'folder locked' }
+            { & $cleanup } | Should -Not -Throw
+            Should -Invoke OutputWarning -Times 1 -ParameterFilter { $message -like '*folder locked*' }
+            Should -Invoke OutputWarning -Times 1 -ParameterFilter { $message -eq 'Container cleanup failed: Docker unavailable' }
         }
     }
 

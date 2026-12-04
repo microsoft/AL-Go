@@ -154,7 +154,7 @@ Describe 'Build resource lifecycle wiring' {
         }
     }
 
-    Context 'Compiler working folder cleanup' {
+    Context 'Compiler working folder handoff' {
         BeforeAll {
             function New-BcCompilerFolder { param($artifactUrl, $vsixFile, $containerName, $cacheFolder) }
             function Remove-BcCompilerFolder { param($compilerFolder) }
@@ -170,6 +170,10 @@ Describe 'Build resource lifecycle wiring' {
         }
 
         BeforeEach {
+            $previousCleanCompilerFolder = $env:_ALGoCleanCompilerFolder
+            $previousGithubEnv = $env:GITHUB_ENV
+            $env:_ALGoCleanCompilerFolder = $null
+            $env:GITHUB_ENV = Join-Path $TestDrive "$([guid]::NewGuid()).env"
             $containerName = 'bctestjob123456'
             $compilerFolder = $null
             $bcContainerHelperConfig = @{ hostHelperFolder = (Join-Path $TestDrive ([guid]::NewGuid().ToString())) }
@@ -189,20 +193,31 @@ Describe 'Build resource lifecycle wiring' {
             Mock OutputWarning {}
         }
 
-        It 'Removes only the assigned compiler folder after compilation completes' {
-            & $compilerLifecycle
-            Should -Invoke Remove-BcCompilerFolder -Times 1 -Exactly -ParameterFilter {
-                $compilerFolder -eq (Join-Path $bcContainerHelperConfig.hostHelperFolder "compiler\bctestjob123456compiler")
-            }
+        AfterEach {
+            $env:_ALGoCleanCompilerFolder = $previousCleanCompilerFolder
+            $env:GITHUB_ENV = $previousGithubEnv
         }
 
-        It 'Cleans an assigned partially created compiler folder while preserving the original error' {
+        It 'Preserves and persists the assigned compiler folder for later steps and final cleanup' {
+            & $compilerLifecycle
+            $expected = Join-Path $bcContainerHelperConfig.hostHelperFolder "compiler\bctestjob123456compiler"
+            $expected | Should -Exist
+            $env:_ALGoCleanCompilerFolder | Should -BeExactly 'true'
+            Get-Content -LiteralPath $env:GITHUB_ENV -Encoding UTF8 | Should -Contain "_ALGoCleanCompilerFolder=true"
+            Should -Invoke Remove-BcCompilerFolder -Times 0
+            Should -Invoke Pop-Location -Times 1
+        }
+
+        It 'Persists a partially created compiler folder for final cleanup while preserving the original error' {
             Mock New-BcCompilerFolder {
                 New-Item -Path (Join-Path $bcContainerHelperConfig.hostHelperFolder "compiler\$containerName") -ItemType Directory -Force | Out-Null
                 throw 'compiler extraction failed'
             }
             { & $compilerLifecycle } | Should -Throw '*compiler extraction failed*'
-            Should -Invoke Remove-BcCompilerFolder -Times 1
+            (Join-Path $bcContainerHelperConfig.hostHelperFolder "compiler\bctestjob123456compiler") | Should -Exist
+            $env:_ALGoCleanCompilerFolder | Should -BeExactly 'true'
+            Get-Content -LiteralPath $env:GITHUB_ENV -Encoding UTF8 | Should -Contain "_ALGoCleanCompilerFolder=true"
+            Should -Invoke Remove-BcCompilerFolder -Times 0
         }
 
         It 'Does not replace or clean an already-existing compiler folder' {
@@ -210,6 +225,7 @@ Describe 'Build resource lifecycle wiring' {
             { & $compilerLifecycle } | Should -Throw '*already exists*'
             Should -Invoke New-BcCompilerFolder -Times 0
             Should -Invoke Remove-BcCompilerFolder -Times 0
+            $env:_ALGoCleanCompilerFolder | Should -BeNullOrEmpty
         }
 
         It 'Rejects a hook which redirects the compiler working folder' {
@@ -217,17 +233,7 @@ Describe 'Build resource lifecycle wiring' {
             { & $compilerLifecycle } | Should -Throw '*must preserve*'
             Should -Invoke New-BcCompilerFolder -Times 0
             Should -Invoke Remove-BcCompilerFolder -Times 0
-        }
-
-        It 'Reports compiler cleanup errors without hiding the original build error' {
-            Mock New-BcCompilerFolder {
-                New-Item -Path (Join-Path $bcContainerHelperConfig.hostHelperFolder "compiler\$containerName") -ItemType Directory -Force | Out-Null
-                throw 'compiler extraction failed'
-            }
-            Mock Remove-BcCompilerFolder { throw 'folder locked' }
-            { & $compilerLifecycle } | Should -Throw '*compiler extraction failed*'
-            Should -Invoke OutputWarning -Times 1 -ParameterFilter { $message -like 'Compiler folder cleanup failed:*folder locked*' }
-            Should -Invoke Pop-Location -Times 1
+            $env:_ALGoCleanCompilerFolder | Should -BeNullOrEmpty
         }
 
     }
