@@ -4,6 +4,18 @@ $errorActionPreference = "Stop"; $ProgressPreference = "SilentlyContinue"; Set-S
 
 Describe "RunPipeline Action Tests" {
     BeforeAll {
+        $script:stubbedGlobalCommands = @()
+        # Pester cannot mock an external command unless a target exists. This test invokes the
+        # extracted function without importing BcContainerHelper, so provide a temporary target.
+        if (-not (Get-Command Get-BcContainerPlatformVersion -ErrorAction SilentlyContinue)) {
+            Set-Item -LiteralPath 'Function:\global:Get-BcContainerPlatformVersion' -Value {
+                param($containerOrImageName)
+                $null = $containerOrImageName
+                throw 'Get-BcContainerPlatformVersion must be mocked by the test.'
+            }
+            $script:stubbedGlobalCommands += 'Get-BcContainerPlatformVersion'
+        }
+
         $actionName = "RunPipeline"
         $scriptRoot = Join-Path $PSScriptRoot "..\Actions\$actionName" -Resolve
         $scriptName = "$actionName.ps1"
@@ -69,6 +81,12 @@ Describe "RunPipeline Action Tests" {
                 }, $true))
     }
 
+    AfterAll {
+        foreach ($commandName in $script:stubbedGlobalCommands) {
+            Remove-Item "Function:\global:$commandName" -Force -ErrorAction SilentlyContinue
+        }
+    }
+
     It 'Compile Action' {
         Invoke-Expression $actionScript
     }
@@ -99,6 +117,9 @@ Describe "RunPipeline Action Tests" {
             Should -Be '$settings.useSeparateTestAction.enabled -and $separateTestActionIneligibilityReasons.Count -eq 0'
         $actionScript | Should -Match ([regex]::Escape('$separateTestActionIneligibilityReasons -join ''; '''))
         $actionScript | Should -Match 'ImportTestDataInBcContainer requires RunPipeline'
+        $actionScript | Should -Match ([regex]::Escape(
+                'if ($runTestsInSeparateAction -and $settings.useSeparateTestAction.codeCoverageEnabled)'
+            ))
     }
 
     It 'Computes eligibility and configures the container credential for <Name>' -TestCases @(

@@ -1231,7 +1231,7 @@ Describe 'RunTests.psm1 Tests' {
                 return @{
                     Supported = $true
                     Reason = ""
-                    PwshPath = (Get-Command pwsh -CommandType Application).Source
+                    PwshPath = (Get-Command pwsh -CommandType Application | Select-Object -First 1).Source
                 }
             }
             Mock -ModuleName RunTests Invoke-AlToolTestRun {

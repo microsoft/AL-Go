@@ -625,7 +625,7 @@ try {
         -keepContainer:$runTestsInSeparateAction `
         -uninstallRemovedApps
 
-    if ($runTestsInSeparateAction) {
+    if ($runTestsInSeparateAction -and $settings.useSeparateTestAction.codeCoverageEnabled) {
         Set-RunPipelineContainerPlatformVersion -containerName $containerName
     }
 
