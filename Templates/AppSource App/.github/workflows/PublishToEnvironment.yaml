@@ -149,6 +149,18 @@ jobs:
           artifactsFolder: '.artifacts'
           buildMode: ${{ matrix.buildMode }}
 
+      - name: Validate App Versions Before Deploy
+        uses: microsoft/AL-Go-Actions/CheckDowngrade@main
+        env:
+          Secrets: '${{ steps.ReadSecrets.outputs.Secrets }}'
+        with:
+          shell: ${{ matrix.shell }}
+          environmentName: ${{ matrix.environment }}
+          artifactsFolder: '.artifacts'
+          type: 'Publish'
+          deploymentEnvironmentsJson: ${{ needs.Initialization.outputs.deploymentEnvironmentsJson }}
+          artifactsVersion: ${{ github.event.inputs.appVersion }}
+
       - name: Deploy to Business Central
         id: Deploy
         uses: microsoft/AL-Go-Actions/Deploy@main
