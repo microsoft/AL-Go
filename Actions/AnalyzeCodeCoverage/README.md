@@ -8,7 +8,7 @@ Project summaries are emitted only when `useSeparateTestAction.codeCoverageSumma
 
 Summaries report executable-line coverage for authoritative regular `appFolders` only. Facts from `testFolders`, external Microsoft objects, and procedure enrichment do not contribute to visualization metrics.
 
-Each app row and headline unions canonical line facts across all relevant test-app runs without double-counting. Available line facts always contribute to metrics, including facts from globally incomplete reports. Summaries show globally incomplete runs and distinct AlTool diagnostics as warnings.
+Each app row and headline unions canonical line facts across all relevant test-app runs without double-counting. Available line facts always contribute to metrics, including facts from incomplete source-scoped reports. Summaries show incomplete runs and distinct AlTool diagnostics as warnings.
 
 The shared RunTests coverage coordinator remains the only writer of `coverage-status.json`. Built-in execution and coverage-aware `RunTestsInBcContainer.ps1` overrides contribute one AL-Go-owned run per selected test app. A PowerShell 7 child process validates source mappings in the checked-out build job, stores raw per-run diagnostics in status, and compacts the semantic line union into the versioned `coverage-aggregate.bin.gz` before artifact upload. The analyzer consumes only that status and aggregate contract. Coverage is unavailable for hard failures such as a missing or failed run, unreadable status, missing or invalid aggregate, or an expected repository dimension without a matching artifact.
 

@@ -542,6 +542,7 @@ Describe 'AlToolTestRunner.psm1 Tests' {
             $script:capturedBatchArguments | Should -Not -Contain '--project'
             $script:capturedBatchArguments | Should -Not -Contain '--raw'
             $script:capturedBatchArguments | Should -Not -Contain '--testmethods'
+            $script:capturedBatchArguments | Should -Not -Contain '--coverage-scope'
             $script:capturedBatchArguments | Should -Not -Contain '130001'
             $script:capturedBatchArguments | Should -Not -Contain '130002'
             $script:capturedTestGroupsJson.Trim() |
@@ -611,6 +612,13 @@ Describe 'AlToolTestRunner.psm1 Tests' {
 
             $coverageIndex = [Array]::IndexOf($script:capturedBatchArguments, '--coverage')
             $script:capturedBatchArguments[$coverageIndex + 1] | Should -Be 'line'
+            $coverageScopeIndex = [Array]::IndexOf(
+                $script:capturedBatchArguments,
+                '--coverage-scope'
+            )
+            @($script:capturedBatchArguments | Where-Object { $_ -eq '--coverage-scope' }).Count |
+                Should -Be 1
+            $script:capturedBatchArguments[$coverageScopeIndex + 1] | Should -Be 'sources'
             $coverageOutputIndex = [Array]::IndexOf($script:capturedBatchArguments, '--coverage-output')
             $script:capturedBatchArguments[$coverageOutputIndex + 1] | Should -Be $script:coverageOutputPath
             @($script:capturedBatchArguments | Where-Object { $_ -eq '--coverage-format' }).Count | Should -Be 2
@@ -687,6 +695,10 @@ Describe 'AlToolTestRunner.psm1 Tests' {
             $script:capturedBatchArguments.Count | Should -Be 1
             $script:capturedBatchArguments[0] | Should -BeLike '@*.rsp'
             $script:responseFileLines[0] | Should -Be 'runtests'
+            $coverageScopeIndex = [Array]::IndexOf($script:responseFileLines, '--coverage-scope')
+            @($script:responseFileLines | Where-Object { $_ -eq '--coverage-scope' }).Count |
+                Should -Be 1
+            $script:responseFileLines[$coverageScopeIndex + 1] | Should -Be 'sources'
             @($script:responseFileLines | Where-Object { $_ -eq '--coverage-source-root' }).Count |
                 Should -Be $longSourceRoots.Count
             @($script:responseFileLines | Where-Object { $_ -like '"*source root*"' }).Count |

@@ -44,28 +44,6 @@ function Invoke-CodeCoverageAggregateWorker {
         )
     }
     $model.SourceRoots = @($model.SourceRootDetails | ForEach-Object { $_.Path })
-    $applicationObjectIdRanges = if ($metadata.ContainsKey("ApplicationObjectIdRanges")) {
-        @($metadata.ApplicationObjectIdRanges)
-    }
-    else {
-        @()
-    }
-    $isExternalMissingSourceDiagnostic = {
-        Param([string] $diagnostic)
-
-        $validRanges = @($applicationObjectIdRanges | Where-Object { $null -ne $_ })
-        if ($validRanges.Count -eq 0 -or
-            $diagnostic -notmatch '^\s*No source file was found for AL object \d+:(?<ObjectId>\d+)\.\s*$') {
-            return $false
-        }
-        $objectId = [int]$Matches.ObjectId
-        foreach ($idRange in $validRanges) {
-            if ($objectId -ge [int]$idRange["From"] -and $objectId -le [int]$idRange["To"]) {
-                return $false
-            }
-        }
-        return $true
-    }
     $semanticLines = @{}
     $semanticLineCount = 0
     $runDiagnostics = @{}
@@ -99,20 +77,12 @@ function Invoke-CodeCoverageAggregateWorker {
             if ([bool]$reportResult.Data.complete -ne [bool]$descriptor.Complete) {
                 throw "Compaction report completeness does not match the runner result."
             }
-            $rawDiagnostics = @(
+            $diagnostics = @(
                 Get-CoverageArray $reportResult.Data.diagnostics |
                     ForEach-Object { "$_" }
             )
-            $filteredDiagnostics = @(
-                $rawDiagnostics | Where-Object {
-                    -not (& $isExternalMissingSourceDiagnostic "$_")
-                }
-            )
-            $runDiagnostics["$($descriptor.AppId)"] = @($filteredDiagnostics)
-            $runCompleteness["$($descriptor.AppId)"] = [bool](
-                [bool]$reportResult.Data.complete -or
-                ($rawDiagnostics.Count -gt 0 -and $filteredDiagnostics.Count -eq 0)
-            )
+            $runDiagnostics["$($descriptor.AppId)"] = @($diagnostics)
+            $runCompleteness["$($descriptor.AppId)"] = [bool]$reportResult.Data.complete
             $stopwatch.Stop()
             $totalParseMilliseconds += $stopwatch.Elapsed.TotalMilliseconds
             $semanticLineCount += [int]$reportResult.NewLineCount

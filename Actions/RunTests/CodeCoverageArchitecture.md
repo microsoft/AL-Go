@@ -98,7 +98,7 @@ The reader:
 - Builds a semantic key from source identity, object type, object ID, and line number.
 - OR-unions covered state so a line covered by any test-app run is covered in the final project
   result.
-- Retains AlTool diagnostics as unclassified strings for later warnings.
+- Retains source-scoped AlTool diagnostics as unclassified strings for later warnings.
 
 The worker is the sole owner of structured coverage diagnostics and returns them keyed by app ID,
 so completion order does not affect run attribution. The runner emits only top-level AlTool
@@ -156,13 +156,11 @@ downloads the expected project artifacts, uses build dimensions marked with
 double-counting.
 
 Only regular application roots from `appFolders` contribute to percentages and uncovered-object
-lists or are passed to AlTool as coverage source roots. Test roots and external sources remain
-excluded. The compactor suppresses only AlTool's exact missing-source diagnostic for object IDs
-outside every regular repository application's declared `idRanges`. If these external diagnostics
-fully explain an incomplete report, the run is treated as complete. Repository-owned missing
-sources and all other diagnostics remain visible. Available line facts always contribute to
-metrics, including facts from genuinely incomplete reports. The summary lists globally incomplete
-runs and distinct remaining AlTool diagnostics as warnings.
+lists or are passed to AlTool as coverage source roots. The built-in runner requests source-scoped
+coverage, so test roots and external sources are excluded before AL-Go processes the report. The
+compactor retains all diagnostics returned for the supplied repository roots. Available line facts
+always contribute to metrics, including facts from incomplete reports. The summary lists incomplete
+runs and distinct AlTool diagnostics as warnings.
 
 Coverage is unavailable only for hard failures such as a missing or failed run, unreadable status,
 missing or invalid aggregate, or an expected repository dimension without a matching artifact.

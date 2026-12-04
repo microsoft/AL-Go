@@ -641,7 +641,11 @@ function Invoke-AlRunTestsBatch {
         if (-not [string]::IsNullOrWhiteSpace($CoverageOutputPath)) {
             Initialize-AlToolCoverageOutput -CoverageOutputPath $CoverageOutputPath `
                 -CoverageFormats $CoverageFormats
-            $alArgs += @('--coverage', 'line', '--coverage-output', $CoverageOutputPath)
+            $alArgs += @(
+                '--coverage', 'line',
+                '--coverage-scope', 'sources',
+                '--coverage-output', $CoverageOutputPath
+            )
             foreach ($coverageFormat in $CoverageFormats) {
                 $alArgs += @('--coverage-format', $coverageFormat)
             }

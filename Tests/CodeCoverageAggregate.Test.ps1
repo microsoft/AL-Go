@@ -266,7 +266,7 @@ Describe "Code coverage aggregate" {
         Test-Path -LiteralPath $publishedPath | Should -BeTrue
     }
 
-    It "excludes external missing-source diagnostics without hiding repository diagnostics" `
+    It "retains diagnostics and incomplete state from source-scoped reports" `
         -Skip:($PSVersionTable.PSVersion.Major -lt 7) {
         $repositoryRoot = New-AggregateRepository -name "ExternalDiagnostics"
         $coverageRoot = Join-Path $repositoryRoot ".buildartifacts\CodeCoverage"
@@ -300,15 +300,16 @@ Describe "Code coverage aggregate" {
                 ) -join [Environment]::NewLine)
         )
         $metadata = Get-AggregateMetadata -status $status
-        $metadata.ApplicationObjectIdRanges = @(@{ From = 50000; To = 50100 })
 
         $result = Invoke-CodeCoverageAggregateWorker -inputReader $inputReader `
             -readerModulePath (Join-Path $PSScriptRoot "..\Actions\.Modules\CodeCoverageReportReader.psm1" -Resolve) `
             -repositoryRoot $repositoryRoot -metadata $metadata `
             -temporaryPath "$publishedPath.tmp" -publishedPath $publishedPath
 
-        $result.RunCompleteness.external | Should -BeTrue
-        $result.RunDiagnostics.external | Should -BeNullOrEmpty
+        $result.RunCompleteness.external | Should -BeFalse
+        $result.RunDiagnostics.external | Should -Be @(
+            "No source file was found for AL object 5:130002."
+        )
         $result.RunCompleteness.repository | Should -BeFalse
         $result.RunDiagnostics.repository | Should -Be @(
             "No source file was found for AL object 5:50100.",

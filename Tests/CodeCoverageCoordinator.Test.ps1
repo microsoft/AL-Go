@@ -31,12 +31,10 @@ Describe 'CodeCoverageCoordinator.psm1 Tests' {
             @{
                 id = "11111111-1111-1111-1111-111111111111"
                 name = "Regular App"
-                idRanges = @(@{ from = 50100; to = 50149 })
             } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $appPath "app.json") -Encoding UTF8
             @{
                 id = "22222222-2222-2222-2222-222222222222"
                 name = "Test App"
-                idRanges = @(@{ from = 50150; to = 50199 })
             } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $testPath "app.json") -Encoding UTF8
             Set-Content -LiteralPath (Join-Path $appPath "App.al") `
                 -Value "codeunit 50100 App { }" -Encoding UTF8
@@ -178,7 +176,6 @@ Describe 'CodeCoverageCoordinator.psm1 Tests' {
         $firstContext.coverageOutputPath | Should -Not -Be $secondContext.coverageOutputPath
         @($session.Keys | Sort-Object) | Should -Be @(
             "ApplicationIds",
-            "ApplicationObjectIdRanges",
             "BuildMode",
             "Compactor",
             "Formats",
@@ -207,9 +204,6 @@ Describe 'CodeCoverageCoordinator.psm1 Tests' {
         $session.ApplicationIds | Should -Be @(
             "11111111-1111-1111-1111-111111111111"
         )
-        $session.ApplicationObjectIdRanges.Count | Should -Be 1
-        $session.ApplicationObjectIdRanges[0].From | Should -Be 50100
-        $session.ApplicationObjectIdRanges[0].To | Should -Be 50149
         $first.State | Should -BeNullOrEmpty
         $second.State | Should -BeNullOrEmpty
         Test-Path -LiteralPath (Get-CoordinatorStatusPath $session) | Should -BeFalse
@@ -303,7 +297,7 @@ Describe 'CodeCoverageCoordinator.psm1 Tests' {
         ) | Should -BeFalse
     }
 
-    It 'Treats external missing-source diagnostics as complete repository coverage' {
+    It 'Retains incomplete coverage diagnostics from the source-scoped report' {
         $projectPath = New-CoordinatorProject
         $session = New-CoordinatorSession -projectPath $projectPath
         $run = Get-CoordinatorRun -session $session `
@@ -318,8 +312,10 @@ Describe 'CodeCoverageCoordinator.psm1 Tests' {
 
         $status = Get-Content -LiteralPath (Get-CoordinatorStatusPath $session) `
             -Raw -Encoding UTF8 | ConvertFrom-Json
-        $status.runs[0].state | Should -Be "complete"
-        $status.runs[0].diagnostics | Should -BeNullOrEmpty
+        $status.runs[0].state | Should -Be "incomplete"
+        $status.runs[0].diagnostics | Should -Be @(
+            "No source file was found for AL object 5:130002."
+        )
     }
 
 
