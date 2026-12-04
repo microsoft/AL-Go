@@ -1,6 +1,27 @@
 ### Job-owned cleanup on shared self-hosted runners
 
 Build jobs now use unique resource names and job-specific cleanup to avoid removing another job's containers or compiler folders. See [shared-host cleanup](Scenarios/SelfHostedGitHubRunner.md#shared-host-resource-ownership-and-cleanup).
+### PTE deployment on BC 29 and later
+
+AL-Go now uses the Admin Center API for PTE deployment on BC 29 and later. Earlier versions continue using Automation; on BC 29+, an initial authentication or authorization failure falls back to Automation with a warning.
+
+**Update your deployment authorization:** S2S requires `AdminCenter.ReadWrite.All`, tenant admin consent and registration under **Authorized Microsoft Entra apps**. See [deployment setup](Workshop/ContinuousDeployment.md#pte-deployment-authorization).
+
+Automation's PTE upload endpoint is [deprecated for removal in 2027 release wave 1](https://learn.microsoft.com/en-us/dynamics365/business-central/dev-itpro/administration/resources/dynamics_extensionupload).
+
+Admin Center deployments rely on Business Central's background cleanup of old app versions rather than `unpublishOldVersions`. See [cleanup behavior](Workshop/ContinuousDeployment.md#old-published-versions).
+
+Optional repository settings below show the defaults; ordinary deployments need no configuration. Customize the Admin service target or the per-app, post-upload wait (`30` minutes; `0` disables this limit, subject to the job timeout). See [configuration](Workshop/ContinuousDeployment.md#custom-deployment-targets).
+
+```json
+{
+  "adminCenterApi": {
+    "baseUrl": "https://api.businesscentral.dynamics.com",
+    "applicationFamily": "BusinessCentral",
+    "operationTimeoutMinutes": 30
+  }
+}
+```
 
 ### Issues
 
