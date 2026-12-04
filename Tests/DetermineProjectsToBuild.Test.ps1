@@ -1491,6 +1491,45 @@ Describe "Get-ModifiedFiles" {
         [Console]::OutputEncoding | Should -Be $originalEncoding
     }
 
+    It 'uses the explicitly validated test merge only when supplied, leaving PR-head comparisons unchanged' {
+        Set-Content -Path $env:GITHUB_EVENT_PATH -Value '{"pull_request":{"head":{"sha":"source-head"}}}' -Encoding UTF8
+        $script:diffArgs = @()
+        Mock RunAndCheck {
+            if ($args -contains 'diff') { $script:diffArgs = $args }
+        } -ModuleName DetermineProjectsToBuild
+        Get-ModifiedFiles -baselineSHA $baselineSha -headSHA 'tested-merge' | Out-Null
+        $script:diffArgs[-1] | Should -Be 'tested-merge'
+        Get-ModifiedFiles -baselineSHA $baselineSha | Out-Null
+        $script:diffArgs[-1] | Should -Be 'source-head'
+    }
+
+    It 'excludes target-only changes when comparing a queue baseline with the tested merge' {
+        Push-Location $env:GITHUB_WORKSPACE
+        try {
+            RunAndCheck git checkout --quiet -b feature
+            Set-Content 'feature.al' 'PR change' -Encoding UTF8
+            RunAndCheck git add feature.al
+            RunAndCheck git commit --quiet -m 'PR change'
+            $prHead = RunAndCheck git rev-parse HEAD
+            RunAndCheck git checkout --quiet -b target $baselineSha
+            Set-Content 'target.al' 'Already built by merge queue' -Encoding UTF8
+            RunAndCheck git add target.al
+            RunAndCheck git commit --quiet -m 'Target change'
+            $queueSHA = RunAndCheck git rev-parse HEAD
+            RunAndCheck git merge --quiet --no-ff feature -m 'Test merge'
+            $mergeSHA = RunAndCheck git rev-parse HEAD
+            @{ pull_request = @{ head = @{ sha = $prHead } } } | ConvertTo-Json -Depth 3 | Set-Content $env:GITHUB_EVENT_PATH -Encoding UTF8
+
+            $modifiedFiles = @(Get-ModifiedFiles -baselineSHA $queueSHA -headSHA $mergeSHA)
+            $modifiedFiles | Should -HaveCount 1
+            $modifiedFiles | Should -Contain 'feature.al'
+            @(Get-ModifiedFiles -baselineSHA $queueSHA) | Should -Contain 'target.al'
+        }
+        finally {
+            Pop-Location
+        }
+    }
+
     It 'returns umlaut filenames decoded correctly instead of octal-escaped' {
         $fileName = 'Sträuße.al'
 

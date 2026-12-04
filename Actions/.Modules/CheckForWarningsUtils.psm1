@@ -190,6 +190,12 @@ function Test-ForNewWarnings {
         $artifact = GetArtifactsFromWorkflowRun -workflowRun $baselineWorkflowRunId -token $token -api_url $env:GITHUB_API_URL -repository $env:GITHUB_REPOSITORY -mask $mask -projects $projectName | Select-Object -First 1
 
         if (-not $artifact){
+            if ($env:GITHUB_EVENT_NAME -eq 'pull_request' -and $env:_ALGoMergeQueueBaseline) {
+                $mergeQueueBaseline = $env:_ALGoMergeQueueBaseline | ConvertFrom-Json | ConvertTo-HashTable -recurse
+                if ($baselineWorkflowRunId -eq $mergeQueueBaseline.runId) {
+                    throw "Build output for selected merge-group baseline $baselineWorkflowRunId is no longer available; refusing to skip warning comparison."
+                }
+            }
             Write-Host "No artifacts found for project '$projectName', skipping check for new warnings."
             return
         }

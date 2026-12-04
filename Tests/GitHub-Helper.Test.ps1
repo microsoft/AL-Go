@@ -114,6 +114,51 @@ Describe "FindLatestSuccessfulCICDRun" {
     }
 }
 
+Describe "FindSuccessfulMergeQueueRun" {
+    BeforeAll {
+        . (Join-Path $PSScriptRoot '../Actions/AL-Go-Helper.ps1')
+    }
+
+    It 'filters by event, exact SHA, workflow and repository and paginates without accepting ordinary PRs' {
+        $script:queuePage = 0
+        Mock InvokeWebRequest -ModuleName Github-Helper {
+            if (!$uri.Contains('?')) { return @{ Content = '{"workflow_id":7}' } }
+            $script:queuePage++
+            $run = @{ id = 42; event = 'merge_group'; status = 'completed'; conclusion = 'success'; head_sha = 'parent'; workflow_id = 7; repository = @{ full_name = 'test/repo' } }
+            if ($script:queuePage -eq 1) {
+                $runs = @('pull_request', 'failure', 'wrong-sha', 'wrong-workflow', 'wrong-repository') | ForEach-Object {
+                    $invalid = $run.Clone()
+                    switch ($_) {
+                        'pull_request' { $invalid.event = $_ }
+                        'failure' { $invalid.conclusion = $_ }
+                        'wrong-sha' { $invalid.head_sha = $_ }
+                        'wrong-workflow' { $invalid.workflow_id = 8 }
+                        'wrong-repository' { $invalid.repository = @{ full_name = 'fork/repo' } }
+                    }
+                    $invalid
+                }
+            }
+            else { $runs = @($run) }
+            @{ Content = @{ workflow_runs = @($runs) } | ConvertTo-Json -Depth 10 }
+        }
+        $run = FindSuccessfulMergeQueueRun -token 'dummy' -headSHA 'parent' -retention 7 -repository 'test/repo' -api_url 'https://api.github.com'
+        $run.id | Should -Be 42
+        Should -Invoke InvokeWebRequest -ModuleName Github-Helper -Times 1 -Exactly -ParameterFilter {
+            $uri -like '*/workflows/7/runs?event=merge_group&status=success&head_sha=parent&created=*&per_page=100&page=2'
+        }
+    }
+
+    It 'returns no baseline for an empty listing and does not hide request errors' {
+        Mock InvokeWebRequest -ModuleName Github-Helper {
+            if (!$uri.Contains('?')) { return @{ Content = '{"workflow_id":7}' } }
+            @{ Content = '{"workflow_runs":[]}' }
+        }
+        FindSuccessfulMergeQueueRun -token 'dummy' -headSHA 'parent' -retention 7 -repository 'test/repo' -api_url 'https://api.github.com' | Should -BeNullOrEmpty
+        Mock Invoke-CommandWithRetry -ModuleName Github-Helper { throw 'Request failed' }
+        { FindSuccessfulMergeQueueRun -token 'dummy' -headSHA 'parent' -retention 7 -repository 'test/repo' -api_url 'https://api.github.com' } | Should -Throw 'Request failed'
+    }
+}
+
 Describe "CheckBuildJobsInWorkflowRun" {
     It 'uses the specified api_url instead of GITHUB_API_URL' {
         $originalApiUrl = $ENV:GITHUB_API_URL

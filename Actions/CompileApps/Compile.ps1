@@ -29,6 +29,12 @@ DownloadAndImportBcContainerHelper
 $baseFolder = (Get-BasePath)
 if ($project -eq ".") { $project = "" }
 $settings = $env:Settings | ConvertFrom-Json | ConvertTo-HashTable
+$mergeQueueBaseline = $null
+if ($env:GITHUB_EVENT_NAME -eq 'pull_request' -and $env:_ALGoMergeQueueBaseline -and $settings.incrementalBuilds.useMergeQueueBaseline) {
+    $mergeQueueBaseline = $env:_ALGoMergeQueueBaseline | ConvertFrom-Json | ConvertTo-HashTable -recurse
+    $baselineWorkflowRunId = $mergeQueueBaseline.runId
+    $baselineWorkflowSHA = $mergeQueueBaseline.sha
+}
 $settings = AnalyzeRepo -settings $settings -baseFolder $baseFolder -project $project -doNotCheckArtifactSetting
 $settings = CheckAppDependencyProbingPaths -settings $settings -token $token -baseFolder $baseFolder -project $project
 
@@ -145,7 +151,9 @@ try {
 
     if ($baselineWorkflowSHA -and $baselineWorkflowRunId -ne '0' -and $settings.incrementalBuilds.mode -eq 'modifiedApps') {
         try {
-            $modifiedFiles = @(Get-ModifiedFiles -baselineSHA $baselineWorkflowSHA)
+            $diffParameters = @{ baselineSHA = $baselineWorkflowSHA }
+            if ($mergeQueueBaseline) { $diffParameters.headSHA = $mergeQueueBaseline.mergeSHA }
+            $modifiedFiles = @(Get-ModifiedFiles @diffParameters)
             OutputMessageAndArray -message "Modified files" -arrayOfStrings $modifiedFiles
             $buildAll = Get-BuildAllApps -baseFolder $baseFolder -project $project -modifiedFiles $modifiedFiles
         }
