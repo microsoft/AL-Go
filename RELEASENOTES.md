@@ -23,6 +23,32 @@ Projects with a custom `.AL-Go/RunTestsInBcContainer.ps1` can continue using its
 > [!NOTE]
 > The built-in AlTool runner does not support `Legacy` test-type codeunits or tests that require UI or client-callback interaction. Projects that need those scenarios can retain their custom `RunTestsInBcContainer.ps1` implementation.
 
+### PTE deployment on BC 29 and later
+
+AL-Go now uses the Admin Center API for PTE deployment on BC 29 and later. Earlier versions continue using Automation; on BC 29+, an initial authentication or authorization failure falls back to Automation with a warning.
+
+**Update your deployment authorization:** S2S requires `AdminCenter.ReadWrite.All`, tenant admin consent and registration under **Authorized Microsoft Entra apps**. See [deployment setup](Workshop/ContinuousDeployment.md#pte-deployment-authorization).
+
+Automation's PTE upload endpoint is [deprecated for removal in 2027 release wave 1](https://learn.microsoft.com/en-us/dynamics365/business-central/dev-itpro/administration/resources/dynamics_extensionupload).
+
+Admin Center deployments rely on Business Central's background cleanup of old app versions rather than `unpublishOldVersions`. See [cleanup behavior](Workshop/ContinuousDeployment.md#old-published-versions).
+
+Optional repository settings below show the defaults; ordinary deployments need no configuration. Customize the Admin service target or the per-app, post-upload wait (`30` minutes; `0` disables this limit, subject to the job timeout). See [configuration](Workshop/ContinuousDeployment.md#custom-deployment-targets).
+
+```json
+{
+  "adminCenterApi": {
+    "baseUrl": "https://api.businesscentral.dynamics.com",
+    "applicationFamily": "BusinessCentral",
+    "operationTimeoutMinutes": 30
+  }
+}
+```
+
+### Issues
+
+- Issue 2405 - Fix AppSource publishing failures reporting duplicate extension IDs when multiple versions of the same dependency are included. Only the highest included version is submitted.
+
 ## v10.1
 
 ### Optional draft PR build skipping
@@ -66,6 +92,8 @@ AL-Go for GitHub is now supported on GitHub Enterprise Edition with data residen
 AL-Go repositories can now opt in to AI-powered review of AL pull requests, with configurable models, target branches, excluded authors, and BCQuality skills and knowledge. See [Enable Copilot code review](Scenarios/Agents/CopilotCodeReview.md) for setup, organization policy requirements, and operational details.
 
 ### Issues
+
+- Issue 2443 - GitHub App token requests are now retried, so a transient error such as a 404 on the installation lookup no longer fails the workflow.
 
 - Issue 2454 - Fix separate test execution on Windows PowerShell 5.1 when an app contains multiple test codeunits, preserving each codeunit's ID and test methods.
 
