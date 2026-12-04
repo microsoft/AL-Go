@@ -77,7 +77,7 @@ Describe "RunPipeline Action Tests" {
         YamlTest -scriptRoot $scriptRoot -actionName $actionName -actionScript $actionScript -outputs $outputs
     }
 
-    It 'Maintains only shared caches with <KeepDays> retention days' -Tag 'CacheSelector' -TestCases @(
+    It 'Maintains shared caches and only stopped AL-Go containers with <KeepDays> retention days' -Tag 'CacheSelector' -TestCases @(
         @{ KeepDays = 3 }
         @{ KeepDays = 0 }
     ) {
@@ -102,14 +102,61 @@ Describe "RunPipeline Action Tests" {
         $calls.Count | Should -Be 1
         $calls[0].KeepDays | Should -Be $KeepDays
         $selectors = $calls[0].Cache.Split(',')
-        foreach ($excluded in @('all', 'exitedcontainers', 'compilerFolders')) {
+        foreach ($excluded in @('all', 'compilerFolders')) {
             $selectors | Should -Not -Contain $excluded
         }
         $expectedSelectors = (
-            @('calSourceCache', 'filesCache', 'bcartifacts', 'alSourceCache', 'applicationCache', 'bakFolderCache', 'bcnuget', 'images') |
+            @('calSourceCache', 'filesCache', 'bcartifacts', 'alSourceCache', 'applicationCache', 'bakFolderCache', 'bcnuget', 'images', 'exitedcontainers', 'algocontainersonly') |
                 Sort-Object
         ) -join ','
         ($selectors | Sort-Object) -join ',' | Should -Be $expectedSelectors
+    }
+
+    It 'Labels new containers while preserving <Name> BCH defaults' -TestCases @(
+        @{ Name = 'empty'; Defaults = @{} }
+        @{ Name = 'missing'; Defaults = $null }
+        @{ Name = 'hashtable'; Defaults = @{ memoryLimit = '8G'; additionalParameters = @('--volume c:\custom:c:\custom', '--label team=build') } }
+        @{ Name = 'object'; Defaults = [PSCustomObject]@{ memoryLimit = '8G'; additionalParameters = '--label team=build' } }
+        @{ Name = 'already labeled'; Defaults = @{ additionalParameters = @('--label creator=AL-Go') } }
+    ) {
+        param($Name, $Defaults)
+
+        . (Join-Path $PSScriptRoot '..\Actions\AL-Go-Helper.ps1' -Resolve)
+        $statements = @($runPipelineAst.EndBlock.Statements |
+            Where-Object { $_ -is [System.Management.Automation.Language.TryStatementAst] })[0].Body.Statements
+        $start = @($statements | Where-Object { $_.Extent.Text -like '$defaultNewContainerParameters =*' })[0]
+        $end = @($statements | Where-Object { $_.Extent.Text -like '$bcContainerHelperConfig.defaultNewContainerParameters =*' })[0]
+        $labelCode = ($statements | Where-Object {
+                $_.Extent.StartOffset -ge $start.Extent.StartOffset -and
+                $_.Extent.EndOffset -le $end.Extent.EndOffset
+            }).Extent.Text -join [Environment]::NewLine
+        $import = $runPipelineAst.Find({
+                param($node)
+                $node -is [System.Management.Automation.Language.CommandAst] -and
+                $node.GetCommandName() -eq 'DownloadAndImportBcContainerHelper'
+            }, $true)
+        $pipeline = $runPipelineAst.Find({
+                param($node)
+                $node -is [System.Management.Automation.Language.CommandAst] -and
+                $node.GetCommandName() -eq 'Run-AlPipeline'
+            }, $true)
+        $import.Extent.StartOffset | Should -BeLessThan $start.Extent.StartOffset
+        $end.Extent.EndOffset | Should -BeLessThan $pipeline.Extent.StartOffset
+
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseDeclaredVarsMoreThanAssignments', 'bcContainerHelperConfig', Justification = 'Used by the extracted container label configuration.')]
+        $bcContainerHelperConfig = @{ defaultNewContainerParameters = $Defaults; useVolumes = $true }
+        & ([scriptblock]::Create($labelCode))
+        $actual = $bcContainerHelperConfig.defaultNewContainerParameters
+        $actual.additionalParameters | Should -Contain '--label creator=AL-Go'
+        @($actual.additionalParameters | Where-Object { $_ -eq '--label creator=AL-Go' }).Count | Should -Be 1
+        $bcContainerHelperConfig.useVolumes | Should -BeTrue
+        if ($Name -in @('hashtable', 'object')) {
+            $actual.memoryLimit | Should -Be '8G'
+            $actual.additionalParameters | Should -Contain '--label team=build'
+        }
+        if ($Name -eq 'hashtable') {
+            $actual.additionalParameters | Should -Contain '--volume c:\custom:c:\custom'
+        }
     }
 
     It 'Creates and attaches the container credential before Run-AlPipeline' {

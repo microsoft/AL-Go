@@ -122,6 +122,16 @@ try {
     $containerName = GetContainerName
     Import-Module (Join-Path $PSScriptRoot '..\TelemetryHelper.psm1' -Resolve)
     DownloadAndImportBcContainerHelper
+    $defaultNewContainerParameters = $bcContainerHelperConfig.defaultNewContainerParameters | ConvertTo-HashTable -recurse
+    $additionalParameters = @()
+    if ($defaultNewContainerParameters.ContainsKey('additionalParameters')) {
+        $additionalParameters = @($defaultNewContainerParameters.additionalParameters)
+    }
+    if ($additionalParameters -notcontains '--label creator=AL-Go') {
+        $additionalParameters += '--label creator=AL-Go'
+    }
+    $defaultNewContainerParameters.additionalParameters = $additionalParameters
+    $bcContainerHelperConfig.defaultNewContainerParameters = $defaultNewContainerParameters
     Import-Module (Join-Path -Path $PSScriptRoot -ChildPath "..\DetermineProjectsToBuild\DetermineProjectsToBuild.psm1" -Resolve) -DisableNameChecking
 
     if ($isWindows) {
@@ -387,8 +397,8 @@ try {
         $imageName = $settings.cacheImageName
         if ($imageName) {
             OutputGroupStart -Message "Flush ContainerHelper Cache"
-            # Keep shared cache maintenance, but never sweep containers or compiler folders owned by other jobs.
-            Flush-ContainerHelperCache -cache 'calSourceCache,filesCache,bcartifacts,alSourceCache,applicationCache,bakFolderCache,bcnuget,images' -keepdays $settings.cacheKeepDays
+            # Retain shared caches and stopped AL-Go container maintenance, but never sweep compiler folders.
+            Flush-ContainerHelperCache -cache 'calSourceCache,filesCache,bcartifacts,alSourceCache,applicationCache,bakFolderCache,bcnuget,images,exitedcontainers,algocontainersonly' -keepdays $settings.cacheKeepDays
             OutputGroupEnd
         }
     }

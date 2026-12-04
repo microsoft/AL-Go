@@ -1,6 +1,7 @@
 ### Job-owned cleanup on shared self-hosted runners
 
-Build jobs now use unique resource names and job-specific cleanup to avoid removing another job's containers or compiler folders. See [shared-host cleanup](Scenarios/SelfHostedGitHubRunner.md#shared-host-resource-ownership-and-cleanup).
+Build jobs now use unique resource names and job-specific cleanup to avoid removing another job's containers or compiler folders. Automatic stopped-container maintenance is restricted to AL-Go-labeled containers, using `cacheKeepDays` retention. See [shared-host cleanup](Scenarios/SelfHostedGitHubRunner.md#shared-host-resource-ownership-and-cleanup).
+
 ### PTE deployment on BC 29 and later
 
 AL-Go now uses the Admin Center API for PTE deployment on BC 29 and later. Earlier versions continue using Automation; on BC 29+, an initial authentication or authorization failure falls back to Automation with a warning.

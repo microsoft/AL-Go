@@ -651,7 +651,7 @@
         "cacheKeepDays": {
             "type": "number",
             "default": 3,
-            "description": "Number of days to retain shared caches on self-hosted runners when cacheImageName is nonempty. Setting 0 flushes caches before every build and can disrupt concurrent builds. Does not control container or compiler-folder cleanup. See https://aka.ms/ALGoSettings#cachekeepdays"
+            "description": "Days to retain shared caches and stopped AL-Go-labeled containers on self-hosted runners when cacheImageName is nonempty. Setting 0 can disrupt concurrent builds. See https://aka.ms/ALGoSettings#cachekeepdays"
         },
         "alwaysBuildAllProjects": {
             "type": "boolean",
