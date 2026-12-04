@@ -52,8 +52,8 @@ $secrets = $env:Secrets | ConvertFrom-Json | ConvertTo-HashTable -recurse
 $authContext = $null
 foreach ($secretName in "$($envName)-AuthContext", "$($envName)_AuthContext", "AuthContext") {
     if ($secrets.ContainsKey($secretName) -and $secrets."$secretName") {
+        # Secret property values are already masked by the ReadSecrets action, which produces $env:Secrets
         $authContext = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($secrets."$secretName"))
-        Write-Host "::add-mask::$authContext"
         break
     }
 }
