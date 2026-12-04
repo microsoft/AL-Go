@@ -20,6 +20,10 @@ Optional repository settings below show the defaults; ordinary deployments need 
 }
 ```
 
+### Issues
+
+- Issue 2405 - Fix AppSource publishing failures reporting duplicate extension IDs when multiple versions of the same dependency are included. Only the highest included version is submitted.
+
 ## v10.1
 
 ### Optional draft PR build skipping
