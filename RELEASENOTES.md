@@ -1,7 +1,5 @@
 ### Issues
 
-- Issue 2452 - Update the signing tool to 0.9.1-beta.26552.4 and log its exit code for Trusted Signing and Azure Key Vault signing. This adds diagnostics without changing AL-Go's handling of nonzero signing-tool exit codes.
-
 - Issue 2405 - Fix AppSource publishing failures reporting duplicate extension IDs when multiple versions of the same dependency are included. Only the highest included version is submitted.
 
 ## v10.1
