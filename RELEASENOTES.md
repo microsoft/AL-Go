@@ -1,3 +1,28 @@
+### Code coverage for separate test execution (PREVIEW)
+
+The flat `useSeparateTestAction` object now supports executable-line coverage for normal tests that run in the dedicated `RunTests` action.
+
+```json
+{
+  "useSeparateTestAction": {
+    "enabled": true,
+    "testType": "",
+    "codeCoverageEnabled": false,
+    "codeCoverageGenerateCobertura": true,
+    "codeCoverageSummary": "both"
+  }
+}
+```
+
+Set `codeCoverageEnabled` to `true` to collect executable-line coverage. Coverage requires Business Central container platform 30.0.56026.0 or later and PowerShell 7. Unsupported or unconfirmed capability produces a warning and continues running tests without coverage. BC JSON is always collected for AL-Go analysis. Set `codeCoverageGenerateCobertura` to `false` to omit the additional Cobertura interoperability artifact. `codeCoverageSummary` controls project and repository job summaries with `none`, `project`, `repository`, or `both`.
+
+Coverage is scoped to regular repository application source roots. Test applications and external dependencies do not make repository coverage incomplete, while genuine source diagnostics remain visible as warnings. Configured folders without AL source files are skipped automatically.
+
+Projects with a custom `.AL-Go/RunTestsInBcContainer.ps1` can continue using its existing single-parameter signature. Before enabling coverage, update the override to use the coverage values AL-Go adds to the existing `$parameters` hashtable on supported containers. The context includes regular source-root application IDs, and compatible preview AlTool builds can pass matching compiler-instrumented packages through the optional runner `CoverageAppPaths` parameter. Coverage disabled and unsupported behavior is unchanged. See the [RunTests action documentation](Actions/RunTests/README.md) for the override example and supported fields.
+
+> [!NOTE]
+> The built-in AlTool runner does not support `Legacy` test-type codeunits or tests that require UI or client-callback interaction. Projects that need those scenarios can retain their custom `RunTestsInBcContainer.ps1` implementation.
+
 ### PTE deployment on BC 29 and later
 
 AL-Go now uses the Admin Center API for PTE deployment on BC 29 and later. Earlier versions continue using Automation; on BC 29+, an initial authentication or authorization failure falls back to Automation with a warning.
