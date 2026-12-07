@@ -693,6 +693,7 @@ finally {
     try {
         if ($containerBaseFolderCreated -and $containerBaseFolder -and (Test-Path -LiteralPath $containerBaseFolder)) {
             Write-Host "Removing temp folder"
+            Set-Location $env:GITHUB_WORKSPACE
             Remove-Item -LiteralPath $containerBaseFolder -Recurse -Force
             Write-Host "Done"
         }

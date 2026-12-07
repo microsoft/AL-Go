@@ -50,7 +50,8 @@ Describe 'Build resource lifecycle wiring' {
                     $_.Extent.StartOffset -ge $start.Extent.StartOffset -and
                     $_.Extent.EndOffset -le $end.Extent.EndOffset
                 }).Extent.Text -join [Environment]::NewLine
-            $stagingLifecycle = [scriptblock]::Create("$initializeCode`ntry { $createCode } finally $($outerTry.Finally.Extent.Text)")
+            $setLocationCode = @($statements | Where-Object { $_.Extent.Text -eq 'Set-Location $projectPath' })[0].Extent.Text
+            $stagingLifecycle = [scriptblock]::Create("$initializeCode`ntry { $createCode`n$setLocationCode } finally $($outerTry.Finally.Extent.Text)")
         }
 
         BeforeEach {
@@ -69,6 +70,7 @@ Describe 'Build resource lifecycle wiring' {
             Set-Content -LiteralPath (Join-Path $otherJobFolder 'active.txt') -Value 'another job' -Encoding UTF8
             $previousWorkspace = $env:GITHUB_WORKSPACE
             $env:GITHUB_WORKSPACE = $workspace
+            Push-Location $workspace
             Mock docker { "'hostHelperFolder': '$volumeRoot'" }
             Mock Test-BcContainer { $false }
             Mock Write-Host {}
@@ -76,6 +78,7 @@ Describe 'Build resource lifecycle wiring' {
         }
 
         AfterEach {
+            Pop-Location
             $env:GITHUB_WORKSPACE = $previousWorkspace
         }
 
@@ -85,6 +88,8 @@ Describe 'Build resource lifecycle wiring' {
             (Join-Path $workspace 'ProjectA\app.al') | Should -Exist
             (Join-Path $workspace 'ProjectB\app.al') | Should -Exist
             (Join-Path $otherJobFolder 'active.txt') | Should -Exist
+            (Get-Location).Path | Should -Be $workspace
+            Should -Invoke OutputWarning -Times 0
         }
 
         It 'Removes a partial staging copy before the project path has been assigned' {
