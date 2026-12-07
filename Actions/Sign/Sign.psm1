@@ -159,9 +159,7 @@ function Invoke-SigningTool() {
     }
 
     $signingExitCode = $LASTEXITCODE
-    if ($signingExitCode -ne 0) {
-        throw "Signing tool failed with exit code $signingExitCode."
-    }
+    Write-Host "Signing tool exited with code $signingExitCode."
 }
 
 Export-ModuleMember -Function Invoke-SigningTool

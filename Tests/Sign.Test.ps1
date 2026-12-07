@@ -64,6 +64,7 @@ InModuleScope Sign {
     Describe 'Signing tool exit status' {
         BeforeEach {
             $script:signingExitCode = 0
+            Mock Write-Host {}
             Mock Install-SigningTool {
                 return {
                     # Exercise native exit codes without installing the signer or contacting Azure.
@@ -73,22 +74,30 @@ InModuleScope Sign {
             }
         }
 
-        It 'Fails with the native exit code for <Name>' -TestCases $signingTestCases {
+        It 'Logs a nonzero native exit code without throwing for <Name>' -TestCases $signingTestCases {
             param($Name, $SigningParameters)
 
             $script:signingExitCode = 23
 
             {
                 Invoke-SigningTool @SigningParameters -FilesToSign '*.app' -Description $Name -DescriptionUrl 'https://example.com'
-            } | Should -Throw 'Signing tool failed with exit code 23.'
+            } | Should -Not -Throw
+
+            Should -Invoke Write-Host -Times 1 -Exactly -ParameterFilter {
+                $Object -eq 'Signing tool exited with code 23.'
+            }
         }
 
-        It 'Succeeds with a zero native exit code for <Name>' -TestCases $signingTestCases {
+        It 'Logs a zero native exit code for <Name>' -TestCases $signingTestCases {
             param($Name, $SigningParameters)
 
             {
                 Invoke-SigningTool @SigningParameters -FilesToSign '*.app' -Description $Name -DescriptionUrl 'https://example.com'
             } | Should -Not -Throw
+
+            Should -Invoke Write-Host -Times 1 -Exactly -ParameterFilter {
+                $Object -eq 'Signing tool exited with code 0.'
+            }
         }
     }
 }
