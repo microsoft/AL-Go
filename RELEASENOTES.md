@@ -1,5 +1,7 @@
 ### Issues
 
+- Updated dotnet sign to version 0.9.1-beta.26552.4.
+
 - Issue 2405 - Fix AppSource publishing failures reporting duplicate extension IDs when multiple versions of the same dependency are included. Only the highest included version is submitted.
 
 ## v10.1
