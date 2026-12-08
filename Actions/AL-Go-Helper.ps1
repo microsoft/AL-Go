@@ -204,11 +204,12 @@ $anyAppId = "e7320ebb-08b3-4406-b1ec-b4927d3e280b"
 $libraryAssertAppId = "dd0be2ea-f733-4d65-bb34-a28f4624fb14"
 $libraryVariableStorageAppId = "5095f467-0a01-4b99-99d1-9ff1237d286f"
 $systemApplicationTestLibraryAppId = "9856ae4f-d1a7-46ef-89bb-6ef056398228"
+$applicationTestLibraryAppId = "d852d5d2-a39d-4179-baeb-f99a19e32510"
 $TestsTestLibrariesAppId = "5d86850b-0d76-4eca-bd7b-951ad998e997"
 $performanceToolkitAppId = "75f1590f-55c5-4501-ae63-bada5534e852"
 
 $performanceToolkitApps = @($performanceToolkitAppId)
-$testLibrariesApps = @($systemApplicationTestLibraryAppId, $TestsTestLibrariesAppId)
+$testLibrariesApps = @($systemApplicationTestLibraryAppId, $applicationTestLibraryAppId, $TestsTestLibrariesAppId)
 $testFrameworkApps = @($anyAppId, $libraryAssertAppId, $libraryVariableStorageAppId) + $testLibrariesApps
 $testRunnerApps = @($permissionsMockAppId, $testRunnerAppId) + $performanceToolkitApps + $testLibrariesApps + $testFrameworkApps
 
