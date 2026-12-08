@@ -11,148 +11,6 @@ Describe "CheckForUpdates Action Tests" {
         [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseDeclaredVarsMoreThanAssignments', 'actionScript', Justification = 'False positive.')]
         $actionScript = GetActionScript -scriptRoot $scriptRoot -scriptName "$actionName.ps1"
     }
-    Describe 'Direct-parent custom template inheritance' {
-        BeforeAll {
-            $actionRoot = Join-Path $PSScriptRoot '..\Actions\CheckForUpdates' -Resolve
-            . (Join-Path $actionRoot 'yamlclass.ps1')
-            . (Join-Path $actionRoot 'CheckForUpdates.HelperFunctions.ps1')
-
-            function New-TestTemplate {
-                param([string] $url, [string] $folder)
-                $repoFolder = Join-Path $folder 'repo'
-                New-Item -ItemType Directory -Path (Join-Path $repoFolder '.github/workflows') -Force | Out-Null
-                $script:testTemplateFolders[$url] = $folder
-            }
-        }
-
-        BeforeEach {
-            $script:testTemplateFolders = @{}
-            $script:testTemplateDownloads = @()
-            Mock DownloadTemplateRepository {
-                param($token, $templateUrl, $templateSha, $downloadLatest)
-                $script:testTemplateDownloads += @{ url = $templateUrl; sha = $templateSha.Value; latest = $downloadLatest }
-                if (-not $templateSha.Value -or $downloadLatest) {
-                    $templateSha.Value = "downloaded-$($script:testTemplateDownloads.Count)"
-                }
-                return $script:testTemplateFolders[$templateUrl]
-            }
-        }
-
-        It 'Downloads only the direct parent even when it points to a grandparent' {
-            $parentUrl = 'https://github.com/acme/parent@main'
-            New-TestTemplate -url $parentUrl -folder (Join-Path $TestDrive 'parent')
-            @{ templateUrl = 'https://github.com/acme/grandparent@main' } |
-                ConvertTo-Json | Set-Content -Path (Join-Path $TestDrive 'parent/repo/.github/AL-Go-Settings.json') -Encoding UTF8
-
-            $template = GetTemplateRepository -token 'test-token' -templateUrl $parentUrl -templateSha 'parent-pin' -downloadLatest:$false -repoType 'PTE'
-
-            $script:testTemplateDownloads.Count | Should -Be 1
-            $script:testTemplateDownloads[0].url | Should -Be $parentUrl
-            $script:testTemplateDownloads[0].sha | Should -Be 'parent-pin'
-            $template.repoSettings.PSObject.Properties.Name | Should -Not -Contain 'templateUrl'
-        }
-
-        It 'Uses inherited settings snapshots before the direct parent settings' {
-            $parentUrl = 'https://github.com/acme/parent@main'
-            New-TestTemplate -url $parentUrl -folder (Join-Path $TestDrive 'settings-parent')
-            $repoFolder = Join-Path $TestDrive 'settings-parent/repo'
-            New-Item -ItemType Directory -Path (Join-Path $repoFolder '.AL-Go') -Force | Out-Null
-            @{
-                templateUrl = 'https://github.com/acme/grandparent@main'
-                country = 'parent'
-                installApps = @('parent1')
-                overwriteSettings = @('installApps')
-            } | ConvertTo-Json | Set-Content -Path (Join-Path $repoFolder '.github/AL-Go-Settings.json') -Encoding UTF8
-            @{
-                templateLayers = @(
-                    @{ country = 'grandparent'; protectedSettings = @('country'); installApps = @('base1', 'base2') }
-                )
-            } | ConvertTo-Json -Depth 20 | Set-Content -Path (Join-Path $repoFolder '.github/AL-Go-TemplateRepoSettings.doNotEdit.json') -Encoding UTF8
-            @{
-                templateLayers = @(
-                    @{ projectSetting = 'grandparent' }
-                )
-            } | ConvertTo-Json -Depth 20 | Set-Content -Path (Join-Path $repoFolder '.github/AL-Go-TemplateProjectSettings.doNotEdit.json') -Encoding UTF8
-            @{ projectSetting = 'parent' } | ConvertTo-Json | Set-Content -Path (Join-Path $repoFolder '.AL-Go/settings.json') -Encoding UTF8
-
-            $template = GetTemplateRepository -token 'test-token' -templateUrl $parentUrl -templateSha '' -downloadLatest $true -repoType 'PTE'
-            $repoSnapshot = GetTemplateSettingsContent -template $template -kind repo | ConvertFrom-Json
-            $projectSnapshot = GetTemplateSettingsContent -template $template -kind project | ConvertFrom-Json
-
-            $repoSnapshot.PSObject.Properties.Name | Should -Not -Contain 'templateLayers'
-            $repoSnapshot.country | Should -Be 'grandparent'
-            $repoSnapshot.protectedSettings | Should -Contain 'country'
-            $repoSnapshot.installApps | Should -Be @('parent1')
-            $repoSnapshot.overwriteSettings | Should -Contain 'installApps'
-            $projectSnapshot.PSObject.Properties.Name | Should -Not -Contain 'templateLayers'
-            $projectSnapshot.projectSetting | Should -Be 'parent'
-        }
-
-        It 'Schedules existing inherited settings snapshots for removal when the parent no longer contributes them' {
-            $destination = Join-Path $TestDrive (Join-Path '.github' $CustomTemplateRepoSettingsFileName)
-            New-Item -ItemType Directory -Path (Split-Path $destination) -Force | Out-Null
-            Set-Content -Path $destination -Value '{"obsolete":"value"}' -Encoding UTF8
-            $filesToInclude = @(@{ sourceFullPath = 'template-settings.json'; destinationFullPath = $destination; type = '' })
-
-            $fileLists = UpdateTemplateSettingsFileLists -filesToInclude $filesToInclude -filesToExclude @() -baseFolder $TestDrive -templateFolder 'template' -templateSettings @(
-                @{ name = $CustomTemplateRepoSettingsFileName; type = 'templateRepoSettings'; content = $null }
-            )
-
-            $fileLists.filesToInclude | Should -BeNullOrEmpty
-            $fileLists.filesToExclude.destinationFullPath | Should -Contain $destination
-        }
-
-        It 'Keeps ancestor jobs and marks direct-parent jobs as template jobs' {
-            $workflow = @(
-                'jobs:',
-                '  # DO NOT EDIT. The following job was added through a custom template.',
-                '  CustomJob-Ancestor:',
-                '    runs-on: ubuntu-latest',
-                '  CustomJob-Parent:',
-                '    runs-on: ubuntu-latest'
-            ) -join "`n"
-            $definedJobs = @{}
-            MarkTemplateCustomJobs -srcContent ([ref]$workflow) -definedBy $definedJobs -levelName 'https://github.com/acme/parent@main'
-
-            $workflow | Should -Match 'CustomJob-Ancestor'
-            $workflow | Should -Match '  # DO NOT EDIT\. The following job was added through a custom template\.\r?\n  CustomJob-Parent:'
-            $definedJobs.Keys | Should -Contain 'CustomJob-Ancestor'
-            $definedJobs.Keys | Should -Contain 'CustomJob-Parent'
-
-            $finalRepoWorkflow = Join-Path $TestDrive 'final-repo-workflow.yaml'
-            @(
-                'jobs:',
-                '  CustomJob-Ancestor:',
-                '    runs-on: ubuntu-latest'
-            ) | Set-Content $finalRepoWorkflow -Encoding UTF8
-            { AssertNoDuplicateFinalCustomJobs -yamlFile $finalRepoWorkflow -definedBy $definedJobs } |
-                Should -Throw "*CustomJob-Ancestor* repository*https://github.com/acme/parent@main*"
-        }
-
-        It 'Uses files already checked in to the direct parent and applies its exclusions' {
-            $parent = Join-Path $TestDrive 'files-parent/repo'
-            New-Item -ItemType Directory -Path (Join-Path $parent '.github/workflows') -Force | Out-Null
-            New-Item -ItemType Directory -Path (Join-Path $parent 'custom') -Force | Out-Null
-            Set-Content -Path (Join-Path $parent '.github/workflows/AncestorWorkflow.yaml') -Value 'name: inherited' -Encoding UTF8
-            Set-Content -Path (Join-Path $parent 'custom/ancestor.txt') -Value 'inherited' -Encoding UTF8
-            Set-Content -Path (Join-Path $parent 'custom/excluded.txt') -Value 'excluded' -Encoding UTF8
-            $settings = @{
-                type = 'PTE'
-                powerPlatformSolutionFolder = ''
-                unusedALGoSystemFiles = @()
-                customALGoFiles = @{
-                    filesToInclude = @(@{ sourceFolder = 'custom'; filter = '*.txt'; destinationFolder = 'custom' })
-                    filesToExclude = @(@{ sourceFolder = 'custom'; filter = 'excluded.txt'; destinationFolder = 'custom' })
-                }
-            }
-            $included, $excluded = GetFilesToUpdate -settings $settings -projects @('.') -baseFolder $TestDrive -templateFolder $parent -originalTemplateFolder $parent
-            $included.destinationFullPath | Should -Contain (Join-Path $TestDrive '.github/workflows/AncestorWorkflow.yaml')
-            $included.destinationFullPath | Should -Contain (Join-Path $TestDrive 'custom/ancestor.txt')
-            $path = Join-Path $TestDrive 'custom/excluded.txt'
-            $included.destinationFullPath | Should -Not -Contain $path
-            $excluded.destinationFullPath | Should -Contain $path
-        }
-    }
 
     It 'Compile Action' {
         Invoke-Expression $actionScript
@@ -500,28 +358,6 @@ Describe "CheckForUpdates Action: CheckForUpdates.HelperFunctions.ps1" {
         ($yaml.Get('jobs:/CheckForUpdates:/steps:/- name: Read settings/with:/shell:').content -join '') | Should -Be 'shell: pwsh'
         ($yaml.Get('jobs:/CreateRelease:/runs-on').content -join '') | Should -Be 'runs-on: [ self-hosted, custom-label ]'
         ($yaml.Get('jobs:/CreateRelease:/steps:/- name: Create release/with:/shell:').content -join '') | Should -Be 'shell: pwsh'
-    }
-
-    It 'Updates the template URL description when the source shows <PreviousSource>' -TestCases @(
-        @{ PreviousSource = '{TEMPLATEURL}' }
-        @{ PreviousSource = 'https://github.com/acme/ancestor@main' }
-    ) {
-        param($PreviousSource)
-        . (Join-Path $scriptRoot '..\AL-Go-Helper.ps1' -Resolve)
-        $template = Join-Path $PSScriptRoot '..\Templates\Per Tenant Extension\.github\workflows\UpdateGitHubGoSystemFiles.yaml'
-        $source = Join-Path $TestDrive 'UpdateGitHubGoSystemFiles.yaml'
-        (Get-Content -Path $template -Raw -Encoding UTF8).Replace('{TEMPLATEURL}', $PreviousSource) |
-            Set-Content -Path $source -Encoding UTF8
-        Mock ReadSettings { @{ 'runs-on' = 'windows-latest'; shell = 'powershell' } }
-        $templateUrl = 'https://github.com/acme/parent@release/v1'
-
-        $modified = GetWorkflowContentWithChangesFromSettings -srcFile $source -repoSettings @{} -depth 1 -templateUrl $templateUrl
-
-        $yaml = [Yaml]::new($modified.Split("`n"))
-        foreach ($trigger in @('workflow_dispatch', 'workflow_call')) {
-            $yaml.GetProperty("on:/${trigger}:/inputs:/templateUrl:/description:") |
-                Should -Be "Template Repository URL (current is $templateUrl)"
-        }
     }
 
     It 'Applies draft skipping after generating dependency builds when enabled is <Enabled>' -TestCases @(
@@ -3024,7 +2860,7 @@ Describe "GetFilesToUpdate (real template)" {
 
         $repoSettingsFiles[1].originalSourceFullPath | Should -Be $null # Because origin is 'custom template', originalSourceFullPath should be $null
         $repoSettingsFiles[1].destinationFullPath | Should -Be (Join-Path 'baseFolder' '.github/AL-Go-TemplateRepoSettings.doNotEdit.json')
-        $repoSettingsFiles[1].type | Should -Be ''
+        $repoSettingsFiles[1].type | Should -Be 'templateSettings'
 
         # Check project settings files
         $projectSettingsFilesFromCustomTemplate = @($filesToInclude | Where-Object { $_.sourceFullPath -eq (Join-Path $customTemplateFolder ".AL-Go/settings.json") })
@@ -3038,7 +2874,7 @@ Describe "GetFilesToUpdate (real template)" {
 
         $projectSettingsFilesFromCustomTemplate[1].originalSourceFullPath | Should -Be $null # Because origin is 'custom template', originalSourceFullPath should be $null
         $projectSettingsFilesFromCustomTemplate[1].destinationFullPath | Should -Be (Join-Path 'baseFolder' '.github/AL-Go-TemplateProjectSettings.doNotEdit.json')
-        $projectSettingsFilesFromCustomTemplate[1].type | Should -Be ''
+        $projectSettingsFilesFromCustomTemplate[1].type | Should -Be 'templateSettings'
 
         # No files to exclude
         $filesToExclude | Should -BeNullOrEmpty
@@ -3158,5 +2994,174 @@ Describe "GetFilesToUpdate (real template)" {
         $excludedTestNextMajor = @($filesToExclude | Where-Object { $_.sourceFullPath -like "*Test Next Major.settings.json" })
         $excludedTestNextMajor | Should -Not -BeNullOrEmpty
         $excludedTestNextMajor.Count | Should -Be 1
+    }
+}
+
+Describe "CheckForUpdates Action: custom templates based on custom templates" {
+    BeforeAll {
+        $scriptRoot = Join-Path $PSScriptRoot "..\Actions\CheckForUpdates" -Resolve
+        . (Join-Path $scriptRoot "..\AL-Go-Helper.ps1")
+        . (Join-Path $scriptRoot "yamlclass.ps1")
+        . (Join-Path $scriptRoot "CheckForUpdates.HelperFunctions.ps1")
+    }
+
+    It 'GetBaseTemplateInfo prefers <expectedUrl> from the template repository settings' -TestCases @(
+        @{ templateRepoSettings = @{ templateUrl = 'https://github.com/contoso/CustomA@main'; templateSha = 'shaA'; baseTemplateUrl = 'https://github.com/microsoft/AL-Go-PTE@main'; baseTemplateSha = 'shaBase' }; expectedUrl = 'https://github.com/microsoft/AL-Go-PTE@main'; expectedSha = 'shaBase' }
+        @{ templateRepoSettings = @{ templateUrl = 'https://github.com/microsoft/AL-Go-PTE@main'; templateSha = 'shaBase' }; expectedUrl = 'https://github.com/microsoft/AL-Go-PTE@main'; expectedSha = 'shaBase' }
+        @{ templateRepoSettings = @{ templateUrl = 'https://github.com/contoso/CustomA@main'; baseTemplateUrl = 'https://github.com/microsoft/AL-Go-PTE@main' }; expectedUrl = 'https://github.com/microsoft/AL-Go-PTE@main'; expectedSha = '' }
+    ) {
+        Param($templateRepoSettings, $expectedUrl, $expectedSha)
+
+        $baseTemplateInfo = GetBaseTemplateInfo -templateRepoSettings $templateRepoSettings -templateUrl 'https://github.com/contoso/CustomB@main'
+        $baseTemplateInfo.templateUrl | Should -Be $expectedUrl
+        $baseTemplateInfo.templateSha | Should -Be $expectedSha
+    }
+
+    It 'GetBaseTemplateInfo returns null when the template repository is not a custom template' -TestCases @(
+        @{ templateRepoSettings = @{} }
+        @{ templateRepoSettings = @{ templateUrl = 'https://github.com/contoso/CustomB@main' } }
+    ) {
+        Param($templateRepoSettings)
+
+        GetBaseTemplateInfo -templateRepoSettings $templateRepoSettings -templateUrl 'https://github.com/contoso/CustomB@main' | Should -BeNullOrEmpty
+    }
+
+    It 'GetTemplateSettingsContent removes template location settings when nothing is inherited' {
+        $srcFile = Join-Path $TestDrive 'src.json'
+        @{ '$schema' = 'schema'; country = 'dk'; templateUrl = 'https://github.com/contoso/CustomA@main'; templateSha = 'sha'; baseTemplateUrl = 'base'; baseTemplateSha = 'baseSha' } | ConvertTo-Json | Set-Content -Path $srcFile -Encoding UTF8
+
+        $result = GetTemplateSettingsContent -srcSettingsFile $srcFile -inheritedSettingsFile (Join-Path $TestDrive 'missing.json') | ConvertFrom-Json
+        @($result.PSObject.Properties.Name | Sort-Object) | Should -Be @('$schema', 'country')
+        $result.country | Should -Be 'dk'
+    }
+
+    It 'GetTemplateSettingsContent produces the same settings as reading each template layer in order' {
+        $settingsA = [ordered]@{
+            '$schema' = 'schemaA'
+            templateUrl = 'https://github.com/microsoft/AL-Go-PTE@main'
+            country = 'dk'
+            artifact = 'protectedArtifact'
+            installApps = @('appA')
+            installTestApps = @('testA')
+            protectedSettings = @('artifact')
+            ConditionalSettings = @(
+                [ordered]@{ branches = @('main'); settings = [ordered]@{ country = 'de'; 'runs-on' = 'windows-2022' } }
+            )
+        } | ConvertTo-Json -Depth 10
+        $settingsB = [ordered]@{
+            '$schema' = 'schemaB'
+            templateUrl = 'https://github.com/contoso/CustomA@main'
+            templateSha = 'shaA'
+            baseTemplateUrl = 'https://github.com/microsoft/AL-Go-PTE@main'
+            country = 'us'
+            artifact = 'overriddenArtifact'
+            installApps = @('appB')
+            installTestApps = @('testB')
+            overwriteSettings = @('installTestApps')
+            ConditionalSettings = @(
+                [ordered]@{ branches = @('main'); settings = [ordered]@{ 'runs-on' = 'ubuntu-latest' } }
+            )
+        } | ConvertTo-Json -Depth 10
+
+        # Custom template A (from the point of view of B): settings inherited by B
+        $templateFolder = Join-Path $TestDrive 'templateB'
+        New-Item -Path (Join-Path $templateFolder '.github') -ItemType Directory -Force | Out-Null
+        $inheritedFile = Join-Path $templateFolder '.github/AL-Go-TemplateRepoSettings.doNotEdit.json'
+        $srcFile = Join-Path $templateFolder '.github/AL-Go-Settings.json'
+        $settingsA | Set-Content -Path $inheritedFile -Encoding UTF8
+        $settingsB | Set-Content -Path $srcFile -Encoding UTF8
+
+        $mergedContent = GetTemplateSettingsContent -srcSettingsFile $srcFile -inheritedSettingsFile $inheritedFile
+        $merged = $mergedContent | ConvertFrom-Json
+        $merged.'$schema' | Should -Be 'schemaB'
+        $merged.PSObject.Properties.Name | Should -Not -Contain 'templateUrl'
+        $mergedContent | Should -Not -Match 'templateSha|baseTemplateUrl|CustomA'
+
+        $readSettingsParameters = @{
+            repoName = 'contoso/final'
+            project = ''
+            buildMode = 'Default'
+            workflowName = ''
+            userName = ''
+            branchName = 'main'
+            trigger = ''
+            repoSettingsVariableValue = ''
+            environmentSettingsVariableValue = ''
+            environmentName = ''
+        }
+
+        # Expected: A and B applied as separate sources before the repository settings
+        $expectedFolder = Join-Path $TestDrive 'expected'
+        New-Item -Path (Join-Path $expectedFolder '.github') -ItemType Directory -Force | Out-Null
+        $settingsB | Set-Content -Path (Join-Path $expectedFolder '.github/AL-Go-TemplateRepoSettings.doNotEdit.json') -Encoding UTF8
+        $expected = ReadSettings -baseFolder $expectedFolder -orgSettingsVariableValue $settingsA @readSettingsParameters
+
+        # Actual: the merged template settings file
+        $actualFolder = Join-Path $TestDrive 'actual'
+        New-Item -Path (Join-Path $actualFolder '.github') -ItemType Directory -Force | Out-Null
+        $mergedContent | Set-Content -Path (Join-Path $actualFolder '.github/AL-Go-TemplateRepoSettings.doNotEdit.json') -Encoding UTF8
+        $actual = ReadSettings -baseFolder $actualFolder -orgSettingsVariableValue '' @readSettingsParameters
+
+        $actual.country | Should -Be 'us'
+        $actual.artifact | Should -Be 'protectedArtifact'
+        $actual.'runs-on' | Should -Be 'ubuntu-latest'
+        @($actual.installTestApps) | Should -Be @('testB')
+        @($actual.installApps) | Should -Be @('appA', 'appB')
+        foreach($key in @('country', 'artifact', 'runs-on', 'installApps', 'installTestApps')) {
+            ($actual."$key" | ConvertTo-Json -Compress) | Should -Be ($expected."$key" | ConvertTo-Json -Compress) -Because "$key should be resolved the same way"
+        }
+    }
+
+    It 'Custom jobs from all templates in the chain are template jobs and removed template jobs disappear' {
+        $templateComment = [Yaml]::GetComment([CustomizationOrigin]::TemplateRepository)
+        $baseContent = (Get-Content (Join-Path $PSScriptRoot 'YamlSnippet.txt')) -join "`n"
+        function GetJob([string] $name) {
+            return @("  $($name):", "    needs: [ Initialization ]", "    runs-on: [ windows-latest ]", "    steps:", "      - name: MyStep", "        run: Write-Host '$name'")
+        }
+
+        # Custom template B: job from custom template A (marked) and B's own job (unmarked)
+        $templateBFile = Join-Path $TestDrive 'templateB.yaml'
+        (@($baseContent.TrimEnd("`n").Split("`n")) + @('', "  $templateComment") + (GetJob 'CustomJob-FromA') + @('') + (GetJob 'CustomJob-FromB')) -join "`n" | Set-Content -Path $templateBFile -Encoding UTF8
+
+        # Final repository: an obsolete template job (removed from the templates) and its own job
+        $finalFile = Join-Path $TestDrive 'final.yaml'
+        (@($baseContent.TrimEnd("`n").Split("`n")) + @('', "  $templateComment") + (GetJob 'CustomJob-Removed') + @('') + (GetJob 'CustomJob-Final')) -join "`n" | Set-Content -Path $finalFile -Encoding UTF8
+
+        $srcContent = $baseContent
+        [Yaml]::ApplyTemplateCustomizations([ref] $srcContent, $templateBFile)
+        [Yaml]::ApplyFinalCustomizations([ref] $srcContent, $finalFile)
+
+        $resultFile = Join-Path $TestDrive 'result.yaml'
+        $srcContent | Set-Content -Path $resultFile -Encoding UTF8
+        $jobs = @([Yaml]::Load($resultFile).GetCustomJobsFromYaml('CustomJob*'))
+        ($jobs | Where-Object { $_.Origin -eq [CustomizationOrigin]::TemplateRepository }).Name | Sort-Object | Should -Be @('CustomJob-FromA', 'CustomJob-FromB')
+        ($jobs | Where-Object { $_.Origin -eq [CustomizationOrigin]::FinalRepository }).Name | Should -Be 'CustomJob-Final'
+        $srcContent | Should -Not -Match 'CustomJob-Removed'
+    }
+
+    It 'UpdateSettingsFile removes settings with a null value' {
+        $settingsFile = Join-Path $TestDrive 'AL-Go-Settings.json'
+        @{ templateUrl = 'old'; baseTemplateUrl = 'base'; baseTemplateSha = 'sha' } | ConvertTo-Json | Set-Content -Path $settingsFile -Encoding UTF8
+
+        UpdateSettingsFile -settingsFile $settingsFile -updateSettings @{ templateUrl = 'new'; baseTemplateUrl = $null; baseTemplateSha = $null } | Should -BeTrue
+        $settings = Get-Content -Path $settingsFile -Encoding UTF8 | ConvertFrom-Json
+        @($settings.PSObject.Properties.Name) | Should -Be @('templateUrl')
+        $settings.templateUrl | Should -Be 'new'
+
+        UpdateSettingsFile -settingsFile $settingsFile -updateSettings @{ templateUrl = 'new'; baseTemplateUrl = $null } | Should -BeFalse
+    }
+
+    It 'Test-HasSystemFileChanges detects base template changes' -TestCases @(
+        @{ current = @{ templateUrl = 'url'; templateSha = 'sha' }; baseTemplateUrl = 'base'; expected = $true }
+        @{ current = @{ templateUrl = 'url'; templateSha = 'sha'; baseTemplateUrl = 'base' }; baseTemplateUrl = 'base'; expected = $true }
+        @{ current = @{ templateUrl = 'url'; templateSha = 'sha'; baseTemplateUrl = 'base'; baseTemplateSha = 'baseSha' }; baseTemplateUrl = ''; expected = $true }
+        @{ current = @{ templateUrl = 'url'; templateSha = 'sha'; baseTemplateUrl = 'base'; baseTemplateSha = 'baseSha' }; baseTemplateUrl = 'base'; baseTemplateSha = 'newBaseSha'; expected = $true }
+        @{ current = @{ templateUrl = 'url'; templateSha = 'sha'; baseTemplateUrl = 'base'; baseTemplateSha = 'baseSha' }; baseTemplateUrl = 'base'; baseTemplateSha = 'baseSha'; expected = $false }
+    ) {
+        Param($current, $baseTemplateUrl, $baseTemplateSha, $expected)
+
+        $settingsFile = Join-Path $TestDrive 'AL-Go-Settings.json'
+        $current | ConvertTo-Json | Set-Content -Path $settingsFile -Encoding UTF8
+        Test-HasSystemFileChanges -settingsFile $settingsFile -templateUrl 'url' -updateFiles @() -removeFiles @() -baseTemplateUrl $baseTemplateUrl -baseTemplateSha $baseTemplateSha | Should -Be $expected
     }
 }

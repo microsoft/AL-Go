@@ -229,14 +229,15 @@ Repositories based on your custom template will notify you that changes are avai
 
 ### Multi-level template inheritance
 
-A custom template repository can itself be based on another custom template repository, to any depth (for example repository → customer template → partner template → AL-Go). When updating a repository, AL-Go downloads only its directly configured template. The direct template's checked-in files and workflows, along with its `.github/AL-Go-TemplateRepoSettings.doNotEdit.json` and `.github/AL-Go-TemplateProjectSettings.doNotEdit.json` snapshots, carry forward the state inherited from its own template.
+A custom template can itself use another custom template as its template repository (for example: Final → Custom B → Custom A → AL-Go-PTE). When Update AL-Go System Files runs in a repository, it:
 
-- **Settings:** inherited settings are flattened in ancestor-to-parent order into one snapshot; your repository's settings are applied afterward. Effective `protectedSettings` and `overwriteSettings` are retained. `ConditionalSettings` stay ordered and are evaluated after the flattened values in the consuming repository's context. Settings-source logs report the direct parent snapshot.
-- **Workflows:** the direct template's checked-in workflow is the source. Custom jobs inherited from any ancestor remain in that workflow and are not removed when the repository updates its system files. New custom jobs from the direct template are marked as template jobs; duplicate custom job names between the direct template and repository fail with a descriptive error.
-- **Files:** the direct template's checked-in files are the source, including files inherited from its ancestors. Its `customALGoFiles` settings govern the files it contributes.
+- Uses the direct template repository (Custom B) as the template. Changes in Custom A reach the repository only after Custom B has been updated from Custom A.
+- Uses the base template (AL-Go-PTE, AL-Go-AppSource or a fork of AL-Go) for the unmodified system files. The base template is located using the [baseTemplateUrl and baseTemplateSha](settings.md#baseTemplateUrl) settings of the template repository (or its templateUrl and templateSha if these settings are not present).
+- Adds all custom jobs from the template repository's workflows (including the custom jobs it received from its own template) as template jobs. Custom jobs removed from any template in the chain are removed from the repository.
+- Combines the settings from all custom templates in the chain into `.github/AL-Go-TemplateRepoSettings.doNotEdit.json` and `.github/AL-Go-TemplateProjectSettings.doNotEdit.json`. Settings from a template are applied before the settings of the templates based on it, and the repository's own settings are applied last.
 
-Existing single-template setups continue to work as before. Run **Update AL-Go System Files** in a template repository before its downstream repositories to propagate updated inherited files and settings.
-The workflow's `templateUrl` input description shows the direct template used for the last applied update, not that template's own upstream source.
+> [!NOTE]
+> Files from the base template are always used when they exist in the base template. Only custom jobs in workflows are preserved from the custom templates.
 
 ## Using custom template files
 

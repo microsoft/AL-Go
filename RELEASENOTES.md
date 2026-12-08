@@ -1,7 +1,7 @@
+
 ### Multi-level template inheritance
 
-Custom template repositories can now be chained to any depth. Update AL-Go System Files downloads only the directly configured template and uses its checked-in workflows/files and flattened inherited settings snapshot, so ancestor-added jobs remain present. Effective `protectedSettings` and `overwriteSettings` are retained, and ordered conditional rules are evaluated after flattened values in the consuming repository. Duplicate custom job names between the direct template and the repository fail with a descriptive error. See [Multi-level template inheritance](Scenarios/CustomizingALGoForGitHub.md#multi-level-template-inheritance).
-
+Update AL-Go System Files now supports custom template repositories based on other custom template repositories. AL-Go stores the base template in the new `baseTemplateUrl` and `baseTemplateSha` settings, uses the base template for unmodified system files, keeps custom jobs from all templates in the chain, and combines their settings in the `.doNotEdit.json` template settings files. See [custom templates based on other custom templates](Scenarios/CustomizingALGoForGitHub.md#custom-templates-based-on-other-custom-templates).
 ### PTE deployment on BC 29 and later
 
 AL-Go now uses the Admin Center API for PTE deployment on BC 29 and later. Earlier versions continue using Automation; on BC 29+, an initial authentication or authorization failure falls back to Automation with a warning.

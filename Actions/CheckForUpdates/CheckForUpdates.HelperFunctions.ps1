@@ -567,8 +567,7 @@ function GetWorkflowContentWithChangesFromSettings {
     Param(
         [string] $srcFile,
         [hashtable] $repoSettings,
-        [int] $depth,
-        [string] $templateUrl
+        [int] $depth
     )
 
     $baseName = [System.IO.Path]::GetFileNameWithoutExtension($srcFile)
@@ -672,15 +671,6 @@ function GetWorkflowContentWithChangesFromSettings {
 
     if($baseName -eq 'UpdateGitHubGoSystemFiles') {
         ModifyUpdateALGoSystemFiles -yaml $yaml -repoSettings $repoSettings
-        if ($templateUrl) {
-            # A custom template's checked-in workflow already has its own update source in place of {TEMPLATEURL}.
-            foreach ($trigger in @('workflow_dispatch', 'workflow_call')) {
-                $descriptionPath = "on:/${trigger}:/inputs:/templateUrl:/description:"
-                if ($yaml.GetProperty($descriptionPath) -cmatch '^Template Repository URL \(current is .*\)$') {
-                    $yaml.Replace($descriptionPath, "description: Template Repository URL (current is $templateUrl)")
-                }
-            }
-        }
     }
 
     # Apply workflow input defaults from settings
@@ -823,6 +813,144 @@ function GetModifiedSettingsContent {
 
 <#
 .SYNOPSIS
+Determines whether a template repository is a custom template and which base template it is built on.
+.DESCRIPTION
+A template repository is a custom template if its repository settings point to another template.
+If the custom template has the baseTemplateUrl setting (written by the Update AL-Go System Files workflow when the custom template
+itself was updated from a custom template), that base template is used. Otherwise the templateUrl of the custom template is the base template.
+.PARAMETER templateRepoSettings
+The repository settings (.github/AL-Go-Settings.json) of the template repository as a hashtable.
+.PARAMETER templateUrl
+The URL of the template repository.
+.OUTPUTS
+A hashtable with templateUrl and templateSha of the base template, or $null if the template repository is not a custom template.
+#>
+function GetBaseTemplateInfo {
+    Param(
+        [hashtable] $templateRepoSettings,
+        [string] $templateUrl
+    )
+
+    if (-not $templateRepoSettings) {
+        return $null
+    }
+    if ($templateRepoSettings.Keys -contains 'baseTemplateUrl' -and $templateRepoSettings.baseTemplateUrl) {
+        $baseTemplateSha = ''
+        if ($templateRepoSettings.Keys -contains 'baseTemplateSha' -and $templateRepoSettings.baseTemplateSha) {
+            $baseTemplateSha = $templateRepoSettings.baseTemplateSha
+        }
+        return @{ 'templateUrl' = $templateRepoSettings.baseTemplateUrl; 'templateSha' = $baseTemplateSha }
+    }
+    if ($templateRepoSettings.Keys -contains 'templateUrl' -and $templateRepoSettings.templateUrl -and $templateRepoSettings.templateUrl -ne $templateUrl) {
+        $baseTemplateSha = ''
+        if ($templateRepoSettings.Keys -contains 'templateSha' -and $templateRepoSettings.templateSha) {
+            $baseTemplateSha = $templateRepoSettings.templateSha
+        }
+        return @{ 'templateUrl' = $templateRepoSettings.templateUrl; 'templateSha' = $baseTemplateSha }
+    }
+    return $null
+}
+
+<#
+.SYNOPSIS
+Gets the content of a settings file inherited from a custom template repository.
+.DESCRIPTION
+Creates the content for .github/AL-Go-TemplateRepoSettings.doNotEdit.json or .github/AL-Go-TemplateProjectSettings.doNotEdit.json in the final repository.
+If the custom template repository itself inherits settings from another custom template (inheritedSettingsFile exists), the inherited settings are kept
+and the settings of the custom template repository are appended as an unconditional ConditionalSettings entry followed by its own ConditionalSettings.
+This preserves the order in which ReadSettings would have applied the settings, including overwriteSettings, protectedSettings and ConditionalSettings.
+Template location settings (templateUrl, templateSha, baseTemplateUrl and baseTemplateSha) are removed.
+.PARAMETER srcSettingsFile
+The settings file of the custom template repository (.github/AL-Go-Settings.json or .AL-Go/settings.json).
+.PARAMETER inheritedSettingsFile
+The corresponding .doNotEdit.json file in the custom template repository (might not exist).
+.OUTPUTS
+The JSON content for the template settings file in the final repository.
+#>
+function GetTemplateSettingsContent {
+    Param(
+        [Parameter(Mandatory = $true)]
+        [string] $srcSettingsFile,
+        [string] $inheritedSettingsFile = ''
+    )
+
+    function ReadSettingsObject([string] $path) {
+        if ($path -and (Test-Path -Path $path -PathType Leaf)) {
+            $content = Get-Content -Path $path -Encoding UTF8 -Raw
+            if ($content -and $content.Trim()) {
+                return $content | ConvertFrom-Json
+            }
+        }
+        return $null
+    }
+
+    function GetPropertyName($object, [string] $name) {
+        return @($object.PSObject.Properties.Name | Where-Object { $_ -eq $name }) | Select-Object -First 1
+    }
+
+    $templateLocationSettings = @('templateUrl', 'templateSha', 'baseTemplateUrl', 'baseTemplateSha')
+    $schemaKey = '$schema'
+
+    $srcSettings = ReadSettingsObject -path $srcSettingsFile
+    if (-not $srcSettings) {
+        $srcSettings = [PSCustomObject]@{}
+    }
+    $templateLocationSettings | ForEach-Object { $srcSettings.PSObject.Properties.Remove($_) }
+
+    $inheritedSettings = ReadSettingsObject -path $inheritedSettingsFile
+    if (-not $inheritedSettings -or @($inheritedSettings.PSObject.Properties).Count -eq 0) {
+        return $srcSettings | ConvertTo-JsonLF
+    }
+    $templateLocationSettings | ForEach-Object { $inheritedSettings.PSObject.Properties.Remove($_) }
+
+    $result = [ordered]@{}
+    $schemaValue = $null
+    if (GetPropertyName -object $srcSettings -name $schemaKey) {
+        $schemaValue = $srcSettings."$schemaKey"
+        $srcSettings.PSObject.Properties.Remove($schemaKey)
+    }
+    elseif (GetPropertyName -object $inheritedSettings -name $schemaKey) {
+        $schemaValue = $inheritedSettings."$schemaKey"
+    }
+    if ($null -ne $schemaValue) {
+        $result[$schemaKey] = $schemaValue
+    }
+
+    $conditionalSettings = @()
+    foreach($property in $inheritedSettings.PSObject.Properties) {
+        if ($property.Name -eq $schemaKey) {
+            continue
+        }
+        if ($property.Name -eq 'ConditionalSettings') {
+            $conditionalSettings += @($property.Value)
+        }
+        else {
+            $result[$property.Name] = $property.Value
+        }
+    }
+
+    $srcConditionalSettings = @()
+    $srcConditionalSettingsName = GetPropertyName -object $srcSettings -name 'ConditionalSettings'
+    if ($srcConditionalSettingsName) {
+        $srcConditionalSettings = @($srcSettings."$srcConditionalSettingsName")
+        $srcSettings.PSObject.Properties.Remove($srcConditionalSettingsName)
+    }
+
+    # Settings from the custom template repository are applied after the inherited settings (including the inherited conditional settings)
+    if (@($srcSettings.PSObject.Properties).Count -gt 0) {
+        $conditionalSettings += @([PSCustomObject]@{ 'settings' = $srcSettings })
+    }
+    $conditionalSettings += $srcConditionalSettings
+
+    if ($conditionalSettings.Count -gt 0) {
+        $result['ConditionalSettings'] = $conditionalSettings
+    }
+
+    return $result | ConvertTo-JsonLF
+}
+
+<#
+.SYNOPSIS
 Determines whether a system-files update has changes beyond advancing an existing template SHA.
 .PARAMETER settingsFile
 The repository settings file containing the last applied template URL and SHA.
@@ -832,24 +960,43 @@ The template URL selected for this update.
 The files to add or update.
 .PARAMETER removeFiles
 The files to remove.
+.PARAMETER baseTemplateUrl
+The base template URL selected for this update (empty if the template is not a custom template).
+.PARAMETER baseTemplateSha
+The base template SHA resolved for this update. Repositories used as custom templates pass this SHA on to their consumers, so a change must be persisted.
 #>
 function Test-HasSystemFileChanges {
     Param(
         [string] $settingsFile,
         [string] $templateUrl,
         [array] $updateFiles,
-        [array] $removeFiles
+        [array] $removeFiles,
+        [string] $baseTemplateUrl = '',
+        [string] $baseTemplateSha = ''
     )
 
     if (-not $updateFiles -and -not $removeFiles -and (Test-Path -Path $settingsFile -PathType Leaf)) {
         $currentSettings = Get-Content $settingsFile -Encoding UTF8 | ConvertFrom-Json | ConvertTo-HashTable -recurse
-        if ($currentSettings['templateUrl'] -ceq $templateUrl -and $currentSettings['templateSha']) {
+        $currentBaseTemplateUrl = "$($currentSettings['baseTemplateUrl'])"
+        $currentBaseTemplateSha = "$($currentSettings['baseTemplateSha'])"
+        $baseTemplateUnchanged = ($currentBaseTemplateUrl -ceq $baseTemplateUrl) -and (-not $baseTemplateUrl -or ($currentBaseTemplateSha -and $currentBaseTemplateSha -ceq $baseTemplateSha))
+        if ($currentSettings['templateUrl'] -ceq $templateUrl -and $currentSettings['templateSha'] -and $baseTemplateUnchanged) {
             return $false
         }
     }
     return $true
 }
 
+<#
+.SYNOPSIS
+Updates settings in a settings file.
+.PARAMETER settingsFile
+The settings file to update (created if it doesn't exist).
+.PARAMETER updateSettings
+The settings to set. Settings with a $null value are removed from the settings file.
+.OUTPUTS
+$true if the settings file was modified.
+#>
 function UpdateSettingsFile {
     Param(
         [string] $settingsFile,
@@ -866,7 +1013,13 @@ function UpdateSettingsFile {
         $modified = $true
     }
     foreach($key in $updateSettings.Keys) {
-        if ($settings.PSObject.Properties.Name -eq $key) {
+        if ($null -eq $updateSettings."$key") {
+            if ($settings.PSObject.Properties.Name -eq $key) {
+                $settings.PSObject.Properties.Remove($key)
+                $modified = $true
+            }
+        }
+        elseif ($settings.PSObject.Properties.Name -eq $key) {
             if ($settings."$key" -ne $updateSettings."$key") {
                 $settings."$key" = $updateSettings."$key"
                 $modified = $true
@@ -1080,186 +1233,12 @@ function GetDefaultFilesToInclude {
     if($includeCustomTemplateFiles) {
         # If there is an original template folder, we also need to include custom template files (RepoSettings and ProjectSettings)
         $filesToInclude += @(
-            [ordered]@{ 'sourceFolder' = ".github"; 'filter' = "$RepoSettingsFileName"; 'destinationName' = "$CustomTemplateRepoSettingsFileName"; 'origin' = 'custom template' }
-            [ordered]@{ 'sourceFolder' = ".AL-Go"; 'filter' = "$ALGoSettingsFileName"; 'destinationFolder' = '.github'; 'destinationName' = "$CustomTemplateProjectSettingsFileName"; 'origin' = 'custom template' }
+            [ordered]@{ 'sourceFolder' = ".github"; 'filter' = "$RepoSettingsFileName"; 'destinationName' = "$CustomTemplateRepoSettingsFileName"; 'origin' = 'custom template'; 'type' = 'templateSettings' }
+            [ordered]@{ 'sourceFolder' = ".AL-Go"; 'filter' = "$ALGoSettingsFileName"; 'destinationFolder' = '.github'; 'destinationName' = "$CustomTemplateProjectSettingsFileName"; 'origin' = 'custom template'; 'type' = 'templateSettings' }
         )
     }
 
     return $filesToInclude
-}
-
-<#
-.SYNOPSIS
-    Downloads the directly configured template repository.
-.DESCRIPTION
-    The parent's checked-in files and doNotEdit settings snapshots already contain inherited template state, so no ancestor repositories are downloaded.
-#>
-function GetTemplateRepository {
-    Param(
-        [string] $token,
-        [Parameter(Mandatory = $true)]
-        [string] $templateUrl,
-        [string] $templateSha = '',
-        [bool] $downloadLatest = $true,
-        [string] $repoType
-    )
-
-    $resolvedSha = $templateSha
-    $folder = DownloadTemplateRepository -token $token -templateUrl $templateUrl -templateSha ([ref]$resolvedSha) -downloadLatest $downloadLatest
-    $folder = GetSrcFolder -repoType $repoType -templateUrl $templateUrl -templateFolder $folder
-    $template = @{
-        url = $templateUrl; sha = $resolvedSha; folder = $folder; isDirectALGo = (IsDirectALGo -templateUrl $templateUrl)
-        repoSettings = $null; repoSettingsFile = $null; projectSettings = $null; projectSettingsFile = $null
-    }
-
-    if (-not $template.isDirectALGo) {
-        $repoFile = Join-Path $folder $RepoSettingsFile
-        if (Test-Path -Path $repoFile -PathType Leaf) {
-            $obj = Get-Content $repoFile -Encoding UTF8 -Raw | ConvertFrom-Json
-            if ($obj) {
-                $template.repoSettings = $obj | Select-Object -Property * -ExcludeProperty templateUrl, templateSha
-                $template.repoSettingsFile = $repoFile
-            }
-        }
-        $projectFile = Join-Path $folder $ALGoSettingsFile
-        if (Test-Path -Path $projectFile -PathType Leaf) {
-            $obj = Get-Content $projectFile -Encoding UTF8 -Raw | ConvertFrom-Json
-            if ($obj) {
-                $template.projectSettings = $obj
-                $template.projectSettingsFile = $projectFile
-            }
-        }
-    }
-    return $template
-}
-
-<#
-.SYNOPSIS
-    Builds the content of the AL-Go-TemplateRepoSettings/ProjectSettings doNotEdit file.
-.DESCRIPTION
-    Flattens the parent's inherited snapshot and own settings in order, preserving effective control metadata and ordered conditional rules.
-    Returns $null when neither the inherited snapshot nor the parent's own settings contribute settings.
-#>
-function GetTemplateSettingsContent {
-    Param(
-        [Parameter(Mandatory = $true)]
-        [hashtable] $template,
-        [ValidateSet('repo', 'project')]
-        [string] $kind
-    )
-    if ($template.isDirectALGo) { return $null }
-
-    if ($kind -eq 'repo') {
-        $snapshotName = $CustomTemplateRepoSettingsFileName
-        $ownSettings = $template.repoSettings
-    }
-    else {
-        $snapshotName = $CustomTemplateProjectSettingsFileName
-        $ownSettings = $template.projectSettings
-    }
-
-    $layers = @()
-    $snapshotFile = Join-Path (Join-Path $template.folder '.github') $snapshotName
-    if (Test-Path -Path $snapshotFile -PathType Leaf) {
-        $snapshot = Get-Content $snapshotFile -Encoding UTF8 -Raw | ConvertFrom-Json
-        if ($snapshot) {
-            if ($snapshot.PSObject.Properties.Name -contains 'templateLayers') {
-                foreach ($layer in @($snapshot.templateLayers)) {
-                    if ($layer.PSObject.Properties.Name -contains 'templateLayers') {
-                        $layers += @($layer.templateLayers)
-                    }
-                    else {
-                        $layers += $layer | Select-Object -Property * -ExcludeProperty templateUrl, templateSha
-                    }
-                }
-            }
-            else {
-                $layers += $snapshot | Select-Object -Property * -ExcludeProperty templateUrl, templateSha
-            }
-        }
-    }
-
-    if ($ownSettings) {
-        $ownSettings = $ownSettings | Select-Object -Property * -ExcludeProperty templateUrl, templateSha
-        if (@($ownSettings.PSObject.Properties).Count -gt 0) {
-            $layers += $ownSettings
-        }
-    }
-    if ($layers.Count -eq 0) { return $null }
-    $mergedSettings = MergeTemplateSettingsLayers -layers $layers
-    return (($mergedSettings | ConvertTo-Json -Depth 99) -replace "`r`n", "`n")
-}
-
-function UpdateTemplateSettingsFileLists {
-    Param(
-        [array] $filesToInclude,
-        [array] $filesToExclude,
-        [string] $baseFolder,
-        [string] $templateFolder,
-        [hashtable[]] $templateSettings
-    )
-
-    foreach ($settingsFile in $templateSettings) {
-        $destination = Join-Path (Join-Path $baseFolder '.github') $settingsFile.name
-        $existing = @($filesToInclude | Where-Object { $_.destinationFullPath -eq $destination })
-        if ($settingsFile.content) {
-            if ($existing) {
-                $existing | ForEach-Object { $_.type = $settingsFile.type }
-            }
-            else {
-                $filesToInclude += @{ sourceFullPath = $templateFolder; originalSourceFullPath = $null; type = $settingsFile.type; destinationFullPath = $destination }
-            }
-            continue
-        }
-
-        $filesToInclude = @($filesToInclude | Where-Object { $_.destinationFullPath -ne $destination })
-        if ((Test-Path -Path $destination -PathType Leaf) -and -not ($filesToExclude | Where-Object { $_.destinationFullPath -eq $destination })) {
-            $filesToExclude += @{ sourceFullPath = $destination; destinationFullPath = $destination; type = $settingsFile.type }
-        }
-    }
-
-    return @{ filesToInclude = @($filesToInclude); filesToExclude = @($filesToExclude) }
-}
-
-function GetOwnCustomJobs {
-    Param(
-        [string] $yamlFile
-    )
-    if (-not (Test-Path -Path $yamlFile -PathType Leaf)) {
-        return @()
-    }
-    $yaml = [Yaml]::Load($yamlFile)
-    # Own jobs are the custom jobs without the 'DO NOT EDIT' template marker (inherited jobs are ignored)
-    return @($yaml.GetCustomJobsFromYaml('CustomJob*') | Where-Object { $_.Origin -eq [CustomizationOrigin]::FinalRepository })
-}
-
-function MarkTemplateCustomJobs {
-    Param(
-        [ref] $srcContent,
-        [hashtable] $definedBy,
-        [string] $levelName
-    )
-    $srcYaml = [Yaml]::new($srcContent.Value.Split("`n"))
-    foreach ($job in @($srcYaml.GetCustomJobsFromYaml('CustomJob*'))) {
-        if ($definedBy.ContainsKey($job.Name)) {
-            throw "Custom job '$($job.Name)' in workflow is duplicated in template repository $levelName. Custom job names must be unique."
-        }
-        $definedBy[$job.Name] = $levelName
-    }
-    $srcYaml.MarkCustomJobsAsTemplate()
-    $srcContent.Value = $srcYaml.content -join "`n"
-}
-
-function AssertNoDuplicateFinalCustomJobs {
-    Param(
-        [string] $yamlFile,
-        [hashtable] $definedBy
-    )
-    foreach ($job in @(GetOwnCustomJobs -yamlFile $yamlFile)) {
-        if ($definedBy.ContainsKey($job.Name)) {
-            throw "Custom job '$($job.Name)' in workflow '$(Split-Path $yamlFile -Leaf)' is defined in the repository and in template level $($definedBy[$job.Name]). Custom job names must be unique."
-        }
-    }
 }
 
 function GetDefaultFilesToExclude {
@@ -1342,8 +1321,8 @@ function GetFilesToUpdate {
 
     $filesToExclude = GetDefaultFilesToExclude -settings $settings
     $filesToExclude += $settings.customALGoFiles.filesToExclude
-    $excludeFileDefinitions = @($filesToExclude)
-    $filesToExclude = @(ResolveFilePaths -sourceFolder $templateFolder -originalSourceFolder $originalTemplateFolder -destinationFolder $baseFolder -files $excludeFileDefinitions -projects $projects)
+    $filesToExclude = @(ResolveFilePaths -sourceFolder $templateFolder -originalSourceFolder $originalTemplateFolder -destinationFolder $baseFolder -files $filesToExclude -projects $projects)
+
     # Exclude files from filesToExclude that are not in filesToInclude
     $filesToExclude = @($filesToExclude | Where-Object {
         $fileToExclude = $_
