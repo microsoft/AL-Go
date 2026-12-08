@@ -92,6 +92,7 @@ permissions:
 env:
   ALGoOrgSettings: ${{ vars.ALGoOrgSettings }}
   ALGoRepoSettings: ${{ vars.ALGoRepoSettings }}
+  WorkflowName: ${{ inputs.workflowName || github.workflow }}
 
 jobs:
   BuildALGoProject:

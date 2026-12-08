@@ -195,4 +195,18 @@ Describe "AL-Go workflows supporting workflow_call should follow the reusable wo
             }
         }
     }
+
+    # Settings read inside AL-Go actions (without an explicit workflow name) use the WorkflowName environment variable,
+    # which the reusable build workflows must set from their workflowName input
+    It '<template>/<workflow> defines WorkflowName from the workflowName input' -TestCases @(
+        foreach($template in @('Per Tenant Extension', 'AppSource App')) {
+            Get-ChildItem -Path (Join-Path $PSScriptRoot "..\..\Templates\$template\.github\workflows" -Resolve) -Filter '_Build*.yaml' |
+                ForEach-Object { @{ "template" = $template; "workflow" = $_.Name; "path" = $_.FullName } }
+        }
+    ) {
+        param($template, $workflow, $path)
+        $yaml = [Yaml]::Load($path)
+        $yaml.GetProperty('on:/workflow_call:/inputs:/workflowName:/type:') | Should -Be 'string'
+        $yaml.GetProperty('env:/WorkflowName:') | Should -Be '${{ inputs.workflowName || github.workflow }}'
+    }
 }
