@@ -29,7 +29,7 @@ Describe "ReadSettings Action Tests" {
     It 'Emits skipped settings and a single balanced sources group' {
         $workspace = Join-Path ([System.IO.Path]::GetTempPath()) ([Guid]::NewGuid().ToString())
         $originalEnvironment = @{}
-        foreach ($name in @('GITHUB_WORKSPACE', 'GITHUB_ENV', 'GITHUB_OUTPUT', 'GITHUB_RUN_NUMBER', 'GITHUB_RUN_ATTEMPT', 'GITHUB_EVENT_NAME', 'ALGoOrgSettings', 'ALGoRepoSettings', 'ALGoEnvSettings')) {
+        foreach ($name in @('GITHUB_WORKSPACE', 'GITHUB_ENV', 'GITHUB_OUTPUT', 'GITHUB_RUN_NUMBER', 'GITHUB_RUN_ATTEMPT', 'GITHUB_EVENT_NAME', 'GITHUB_EVENT_PATH', 'GITHUB_REF_NAME', 'ALGoOrgSettings', 'ALGoRepoSettings', 'ALGoEnvSettings')) {
             $originalEnvironment[$name] = [Environment]::GetEnvironmentVariable($name)
         }
 
@@ -121,6 +121,9 @@ Describe "ReadSettings Action Tests" {
             $env:GITHUB_RUN_NUMBER = '42'
             $env:GITHUB_RUN_ATTEMPT = '3'
             $env:GITHUB_EVENT_NAME = 'push'
+            $env:GITHUB_REF_NAME = 'main'
+            $env:GITHUB_EVENT_PATH = Join-Path $workspace 'event.json'
+            '{"merge_group":{"base_ref":"refs/heads/main"}}' | Set-Content $env:GITHUB_EVENT_PATH -Encoding UTF8
             $env:ALGoOrgSettings = ''
             $env:ALGoRepoSettings = '{"runNumberOffset":100}'
             $env:ALGoEnvSettings = ''
