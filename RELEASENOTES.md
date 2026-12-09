@@ -1,3 +1,7 @@
+### BCQuality content updated to v1.11
+
+AL-Go now defaults to BCQuality content release `v1.11` for repositories using the updated AL-Go system files. An explicit [`BCQuality.version`](Scenarios/settings.md#BCQuality) still takes precedence, and Copilot code review remains opt-in.
+
 ### Job-owned cleanup on shared self-hosted runners
 
 Build jobs now use unique resource names and job-specific cleanup to avoid removing another job's containers or compiler folders. Automatic stopped-container maintenance is restricted to AL-Go-labeled containers, using `cacheKeepDays` retention. See [shared-host cleanup](Scenarios/SelfHostedGitHubRunner.md#shared-host-resource-ownership-and-cleanup).
