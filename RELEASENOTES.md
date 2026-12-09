@@ -27,6 +27,7 @@ Optional repository settings below show the defaults; ordinary deployments need 
 ### Issues
 
 - Updated dotnet sign to version 0.9.1-beta.26552.4.
+
 - Issue 2453 - Prevent parallel build modes from sharing container names or removing each other's containers.
 
 - Issue 2416 - Prevent compiler-only build cleanup from removing another build mode's container on a shared Docker host.
