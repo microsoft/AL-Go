@@ -292,6 +292,8 @@ function GetDefaultSettings
         "memoryLimit"                                   = ""
         "templateUrl"                                   = ""
         "templateSha"                                   = ""
+        "baseTemplateUrl"                               = ""
+        "baseTemplateSha"                               = ""
         "templateBranch"                                = ""
         "appDependencyProbingPaths"                     = @()
         "useProjectDependencies"                        = $false

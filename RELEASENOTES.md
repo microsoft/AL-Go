@@ -1,3 +1,7 @@
+
+### Multi-level template inheritance
+
+Update AL-Go System Files now supports custom template repositories based on other custom template repositories. AL-Go stores the base template in the new `baseTemplateUrl` and `baseTemplateSha` settings, uses the base template for unmodified system files, keeps custom jobs from all templates in the chain, and combines their settings in the `.doNotEdit.json` template settings files. See [custom templates based on other custom templates](Scenarios/CustomizingALGoForGitHub.md#custom-templates-based-on-other-custom-templates).
 ### PTE deployment on BC 29 and later
 
 AL-Go now uses the Admin Center API for PTE deployment on BC 29 and later. Earlier versions continue using Automation; on BC 29+, an initial authentication or authorization failure falls back to Automation with a warning.

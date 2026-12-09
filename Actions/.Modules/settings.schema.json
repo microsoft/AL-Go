@@ -603,6 +603,14 @@
         "templateSha": {
             "type": "string"
         },
+        "baseTemplateUrl": {
+            "type": "string",
+            "description": "URL of the base template used by the custom template repository this repository was updated from. Maintained by the Update AL-Go System Files workflow. See https://aka.ms/ALGoSettings#baseTemplateUrl"
+        },
+        "baseTemplateSha": {
+            "type": "string",
+            "description": "SHA of the base template used by the custom template repository this repository was updated from. Maintained by the Update AL-Go System Files workflow. See https://aka.ms/ALGoSettings#baseTemplateUrl"
+        },
         "templateBranch": {
             "type": "string"
         },

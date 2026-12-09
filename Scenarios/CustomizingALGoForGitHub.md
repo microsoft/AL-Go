@@ -227,6 +227,18 @@ Repositories based on your custom template will notify you that changes are avai
 > [!TIP]
 > You can setup the Update AL-Go System Files workflow to run on a schedule to uptake new releases of AL-Go for GitHub regularly.
 
+### Multi-level template inheritance
+
+A custom template can itself use another custom template as its template repository (for example: Final → Custom B → Custom A → AL-Go-PTE). When Update AL-Go System Files runs in a repository, it:
+
+- Uses the direct template repository (Custom B) as the template. Changes in Custom A reach the repository only after Custom B has been updated from Custom A.
+- Uses the base template (AL-Go-PTE, AL-Go-AppSource or a fork of AL-Go) for the unmodified system files. The base template is located using the [baseTemplateUrl and baseTemplateSha](settings.md#baseTemplateUrl) settings of the template repository (or its templateUrl and templateSha if these settings are not present).
+- Adds all custom jobs from the template repository's workflows (including the custom jobs it received from its own template) as template jobs. Custom jobs removed from any template in the chain are removed from the repository.
+- Combines the settings from all custom templates in the chain into `.github/AL-Go-TemplateRepoSettings.doNotEdit.json` and `.github/AL-Go-TemplateProjectSettings.doNotEdit.json`. Settings from a template are applied before the settings of the templates based on it, and the repository's own settings are applied last.
+
+> [!NOTE]
+> Files from the base template are always used when they exist in the base template. Only custom jobs in workflows are preserved from the custom templates.
+
 ## Using custom template files
 
 When updating AL-Go for GitHub, only specific system files from the template repository are synced to your end repository by default. Files such as `README.md`, `.gitignore`, and other documentation or non-system files are not updated by AL-Go for GitHub. By default, AL-Go syncs workflow files in `.github/workflows`, PowerShell scripts in `.github` and `.AL-Go`, and configuration files required for AL-Go operations. When using custom template repositories, you may need to add additional files related to AL-Go for GitHub, such as script overrides, complementary workflows, or centrally managed files not part of the official AL-Go templates.
