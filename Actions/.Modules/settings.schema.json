@@ -331,6 +331,7 @@
                 "version": {
                     "type": "string",
                     "pattern": "^[0-9]+\\.[0-9]+$",
+                    "default": "1.11",
                     "description": "BCQuality content version installed from the corresponding v-prefixed marketplace tag."
                 },
                 "enabledLayers": {

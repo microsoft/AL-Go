@@ -9,7 +9,7 @@
 - Update AL-Go System Files now ignores trigger-based conditional settings when selecting files and generating workflows, including during CI/CD update checks.
 - For safety, the update validates selected source paths before reading file contents and destination paths before writing or removing files. These operations are blocked when a path redirects through a symbolic link or junction, or its physical location cannot be verified.
 
-See [Customizing AL-Go for GitHub](Scenarios/CustomizingALGoForGitHub.md#using-custom-template-files) for details.
+### BCQuality content updated to v1.11
 
 ### Job-owned cleanup on shared self-hosted runners
 
@@ -38,6 +38,8 @@ Optional repository settings below show the defaults; ordinary deployments need 
 ```
 
 ### Issues
+
+- Updated dotnet sign to version 0.9.1-beta.26552.4.
 
 - Issue 2453 - Prevent parallel build modes from sharing container names or removing each other's containers.
 
