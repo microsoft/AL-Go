@@ -102,6 +102,14 @@ Describe "DetermineBuildProject Action Tests" {
             Should -Invoke Expand-Archive -Times 1 -Exactly -ParameterFilter { $DestinationPath -like '*.buildartifacts*Apps' -and $DestinationPath -notlike '*BC27Apps' }
         }
 
+        It 'Looks up artifacts by repository name for the root project (.)' {
+            $env:Settings = '{"repoName":"testrepo"}'
+            DetermineBuildProject -token 'dummy' -skippedProjectsJson '["."]' -project '.' -baselineWorkflowRunId '123'
+
+            Should -Invoke GetArtifactsFromWorkflowRun -Times 4 -Exactly -ParameterFilter { $projects -eq 'testrepo' }
+            Should -Invoke GetArtifactsFromWorkflowRun -Times 0 -Exactly -ParameterFilter { $projects -eq '.' }
+        }
+
         It 'Sets BuildIt=True when no baseline artifacts are available' {
             DetermineBuildProject -token 'dummy' -skippedProjectsJson '["ProjectA"]' -project 'ProjectA' -baselineWorkflowRunId '123' -buildMode 'BC27'
 
