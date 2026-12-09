@@ -1,3 +1,7 @@
+### AL-Go settings schema
+
+The settings schema now recognizes `enableAppSourceCop`, `enablePerTenantExtensionCop`, `CICDPushBranches`, `CICDPullRequestBranches`, `BcContainerHelperVersion`, `trustedNuGetFeeds`, `ConditionalSettings`, `workflowSchedule`, and `workflowConcurrency`.
+
 ### Improved file handling in Update AL-Go System Files
 
 - Update AL-Go System Files now uses the latest repository settings from a custom template, such as `customALGoFiles`, in the same update rather than applying them on the next run.
