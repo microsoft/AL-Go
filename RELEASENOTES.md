@@ -4,6 +4,10 @@
 
 ## v10.1
 
+### Merge-queue branch conditions
+
+Merge-group builds now evaluate branch-conditioned settings against the event's target branch rather than the temporary queue branch, while retaining the `merge_group` trigger. Conditions targeting queue-ref names must instead use `triggers: ["merge_group"]`.
+
 ### Merge-queue baselines for PR validation (preview)
 
 The optional `incrementalBuilds.useMergeQueueBaseline` setting (default `false`) lets PR app-level incremental builds reuse successful merge-queue artifacts on the exact parent of the tested merge, with per-project/build-mode fallback to CI/CD. CI/CD and shipping artifacts remain unchanged. See [eligibility and preview limitations](Scenarios/settings.md#merge-queue-baselines-preview).

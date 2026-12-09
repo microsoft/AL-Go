@@ -402,7 +402,8 @@ function GetDefaultSettings
     .PARAMETER userName
         The name of the user. Default is $ENV:GITHUB_ACTOR when running in GitHub Actions.
     .PARAMETER branchName
-        The name of the branch to use for conditional settings. Default is $ENV:GITHUB_REF_NAME when running in GitHub Actions.
+        The branch for conditional settings. Defaults to the target branch for pull_request
+        and merge_group events, otherwise $ENV:GITHUB_REF_NAME.
     .PARAMETER trigger
         The GitHub event name used for conditional settings (for example: push, pull_request, schedule, workflow_dispatch). Default is $ENV:GITHUB_EVENT_NAME.
     .PARAMETER orgSettingsVariableValue
@@ -439,6 +440,13 @@ function ReadSettings {
     # If the build is triggered by a pull request the refname will be the merge branch. To apply conditional settings we need to use the base branch
     if (($env:GITHUB_EVENT_NAME -eq "pull_request") -and ($branchName -eq $ENV:GITHUB_REF_NAME)) {
         $branchName = $env:GITHUB_BASE_REF
+    }
+    elseif (($env:GITHUB_EVENT_NAME -eq "merge_group") -and ($branchName -eq $ENV:GITHUB_REF_NAME)) {
+        $mergeGroup = Get-Content $env:GITHUB_EVENT_PATH -Encoding UTF8 | ConvertFrom-Json | Select-Object -ExpandProperty merge_group
+        if ($mergeGroup.base_ref -notmatch '^refs/heads/(.+)$') {
+            throw "merge_group.base_ref must identify the target branch as refs/heads/<branch>."
+        }
+        $branchName = $Matches[1]
     }
 
     function GetSettingsObject {

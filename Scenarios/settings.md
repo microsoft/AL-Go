@@ -202,7 +202,7 @@ to your [project settings file](#where-are-the-settings-located) will ensure tha
 - **repositories** settings will be applied to repositories matching the patterns
 - **projects** settings will be applied to projects matching the patterns
 - **buildModes** settings will be applied when building with buildModes matching the patterns
-- **branches** settings will be applied to branches matching the patterns
+- **branches** settings will be applied to branches matching the patterns. For `pull_request` and `merge_group`, conditions use the target branch (for merge groups, `merge_group.base_ref` from the event payload), not the temporary merge/queue ref. The trigger remains `pull_request` or `merge_group`, respectively.
 - **workflows** settings will be applied to workflows matching the patterns
 - **users** settings will be applied for users matching the patterns
 - **triggers** settings will be applied when `GITHUB_EVENT_NAME` matches values (for example `push`, `pull_request`, `schedule`, `workflow_dispatch`)

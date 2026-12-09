@@ -27,6 +27,30 @@ InModuleScope ReadSettings { # Allows testing of private functions
             $settingsSchema.properties.skipDraftPullRequests.default | Should -BeFalse
         }
 
+        It 'Uses the authoritative merge-group target branch while preserving the trigger and explicit branch overrides' {
+            $savedEnvironment = @{}
+            foreach ($name in @('GITHUB_EVENT_NAME', 'GITHUB_EVENT_PATH', 'GITHUB_REF_NAME')) {
+                $savedEnvironment[$name] = [Environment]::GetEnvironmentVariable($name)
+            }
+            try {
+                $env:GITHUB_EVENT_NAME = 'merge_group'
+                $env:GITHUB_REF_NAME = 'gh-readonly-queue/not-the-target/pr-123'
+                $env:GITHUB_EVENT_PATH = Join-Path $TestDrive 'merge-group.json'
+                '{"merge_group":{"base_ref":"refs/heads/releases/29.x"}}' | Set-Content $env:GITHUB_EVENT_PATH -Encoding UTF8
+                $conditional = '{"conditionalSettings":[{"branches":["releases/*.x"],"triggers":["merge_group"],"settings":{"preprocessorSymbols":["QUEUE_TARGET"]}},{"branches":["explicit"],"settings":{"preprocessorSymbols":["EXPLICIT"]}},{"triggers":["pull_request"],"settings":{"preprocessorSymbols":["PR_ONLY"]}}]}'
+                $parameters = @{ baseFolder = $TestDrive; repoName = 'repo'; project = ''; workflowName = ''; orgSettingsVariableValue = ''; repoSettingsVariableValue = $conditional; environmentSettingsVariableValue = '' }
+                (ReadSettings @parameters).preprocessorSymbols | Should -Be @('QUEUE_TARGET')
+                (ReadSettings @parameters -branchName 'explicit').preprocessorSymbols | Should -Be @('EXPLICIT')
+                '{"merge_group":{"base_ref":"refs/tags/not-a-branch"}}' | Set-Content $env:GITHUB_EVENT_PATH -Encoding UTF8
+                { ReadSettings @parameters } | Should -Throw '*merge_group.base_ref*'
+            }
+            finally {
+                foreach ($name in $savedEnvironment.Keys) {
+                    [Environment]::SetEnvironmentVariable($name, $savedEnvironment[$name])
+                }
+            }
+        }
+
         It 'Reads settings from all settings locations' {
             Mock Write-Host { }
             Mock Out-Host { }
