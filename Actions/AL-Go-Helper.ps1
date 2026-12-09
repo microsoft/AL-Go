@@ -1428,8 +1428,33 @@ function OptionallyConvertFromBase64 {
     }
 }
 
-function GetContainerName([string] $project) {
-    "bc$($project -replace "[^a-z0-9\-]")$env:GITHUB_RUN_ID"
+function GetContainerName {
+    <#
+    .SYNOPSIS
+        Gets the container name assigned to this build job without creating an identity.
+    #>
+    if ($env:_ALGoBuildId -cnotmatch '^[a-f0-9]{32}$') {
+        throw "The AL-Go build resource identity is missing or invalid. Initialize build resources before creating a container."
+    }
+    return "bc$($env:_ALGoBuildId.Substring(0, 12))"
+}
+
+function Initialize-BuildResources {
+    <#
+    .SYNOPSIS
+        Assigns and persists a resource identity for this build job.
+    .DESCRIPTION
+        Reuses an identity initialized by an earlier action in the job.
+        Also updates the current process because GITHUB_ENV only affects later steps.
+    #>
+    if (-not $env:_ALGoBuildId) {
+        $env:_ALGoBuildId = [guid]::NewGuid().ToString('N')
+    }
+    $env:containerName = GetContainerName
+    Add-Content -Encoding UTF8 -LiteralPath $env:GITHUB_ENV -Value @(
+        "_ALGoBuildId=$env:_ALGoBuildId"
+        "containerName=$env:containerName"
+    )
 }
 
 <#
