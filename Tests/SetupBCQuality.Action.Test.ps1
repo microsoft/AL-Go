@@ -136,7 +136,7 @@ param([string] $BCQualityRoot, [string] $IndexPath)
         $report.marketplaceRef | Should -Be "v$defaultVersion"
     }
 
-    It 'Retains all layers for an empty merged enabledLayers setting' {
+    It 'Honors an explicit settings version and retains all layers when enabledLayers is empty' {
         $settingsJson = @{
             marketplaceRepo = 'https://github.com/microsoft/BCQuality'; version = '2.0'
             enabledLayers = @(); disabledSkills = @()
@@ -146,6 +146,7 @@ param([string] $BCQualityRoot, [string] $IndexPath)
         & $script:setupScriptPath -bcqualitySettingsJson $settingsJson
 
         $report = Get-Content (Join-Path $pluginRoot '_filter-report.json') -Raw | ConvertFrom-Json
+        $report.marketplaceRef | Should -Be 'v2.0'
         @($report.enabledLayers) | Should -Be @('microsoft', 'community', 'custom')
     }
 

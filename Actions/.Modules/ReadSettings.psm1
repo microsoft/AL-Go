@@ -243,7 +243,7 @@ function GetDefaultSettings
         "enableCodeAnalyzersOnTestApps"                 = $false
         "BCQuality"                                     = [ordered]@{
             "marketplaceRepo" = "https://github.com/microsoft/BCQuality"
-            "version"         = "1.7"
+            "version"         = "1.11"
             "enabledLayers"   = @()
             "disabledSkills"  = @()
             "knowledge"       = [ordered]@{
