@@ -643,10 +643,6 @@ try {
         -keepContainer:$runTestsInSeparateAction `
         -uninstallRemovedApps
 
-    if (!$settings.workspaceCompilation.enabled) {
-        Add-MergeQueueBaselineMetadata -buildOutputFile $buildOutputFile -project $project -buildMode $buildMode -baselineWorkflowRunId $baselineWorkflowRunId
-    }
-
     if ($containerBaseFolder) {
         Write-Host "Copy artifacts and build output back from build container"
         $destFolder = Join-Path $ENV:GITHUB_WORKSPACE $project
