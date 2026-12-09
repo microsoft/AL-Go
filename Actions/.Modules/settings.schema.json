@@ -650,7 +650,8 @@
         },
         "cacheKeepDays": {
             "type": "number",
-            "description": "Number of days to keep the cache. See https://aka.ms/ALGoSettings#cachekeepdays"
+            "default": 3,
+            "description": "Days to retain shared caches and stopped AL-Go-labeled containers on self-hosted runners when cacheImageName is nonempty. Setting 0 can disrupt concurrent builds. See https://aka.ms/ALGoSettings#cachekeepdays"
         },
         "alwaysBuildAllProjects": {
             "type": "boolean",
