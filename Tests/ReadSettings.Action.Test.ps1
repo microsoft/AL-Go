@@ -29,7 +29,7 @@ Describe "ReadSettings Action Tests" {
     It 'Emits skipped settings and a single balanced sources group' {
         $workspace = Join-Path ([System.IO.Path]::GetTempPath()) ([Guid]::NewGuid().ToString())
         $originalEnvironment = @{}
-        foreach ($name in @('GITHUB_WORKSPACE', 'GITHUB_ENV', 'GITHUB_OUTPUT', 'GITHUB_RUN_NUMBER', 'GITHUB_RUN_ATTEMPT', 'GITHUB_EVENT_NAME', 'GITHUB_EVENT_PATH', 'GITHUB_REF_NAME', 'ALGoOrgSettings', 'ALGoRepoSettings', 'ALGoEnvSettings')) {
+        foreach ($name in @('GITHUB_WORKSPACE', 'GITHUB_ENV', 'GITHUB_OUTPUT', 'GITHUB_RUN_NUMBER', 'GITHUB_RUN_ATTEMPT', 'GITHUB_EVENT_NAME', 'ALGoOrgSettings', 'ALGoRepoSettings', 'ALGoEnvSettings')) {
             $originalEnvironment[$name] = [Environment]::GetEnvironmentVariable($name)
         }
 
@@ -111,7 +111,7 @@ Describe "ReadSettings Action Tests" {
         BeforeEach {
             $workspace = Join-Path ([System.IO.Path]::GetTempPath()) ([Guid]::NewGuid().ToString())
             $originalEnvironment = @{}
-            foreach ($name in @('GITHUB_WORKSPACE', 'GITHUB_ENV', 'GITHUB_OUTPUT', 'GITHUB_RUN_NUMBER', 'GITHUB_RUN_ATTEMPT', 'GITHUB_EVENT_NAME', 'ALGoOrgSettings', 'ALGoRepoSettings', 'ALGoEnvSettings')) {
+            foreach ($name in @('GITHUB_WORKSPACE', 'GITHUB_ENV', 'GITHUB_OUTPUT', 'GITHUB_RUN_NUMBER', 'GITHUB_RUN_ATTEMPT', 'GITHUB_EVENT_NAME', 'GITHUB_EVENT_PATH', 'GITHUB_REF_NAME', 'ALGoOrgSettings', 'ALGoRepoSettings', 'ALGoEnvSettings')) {
                 $originalEnvironment[$name] = [Environment]::GetEnvironmentVariable($name)
             }
             New-Item -ItemType Directory -Path $workspace | Out-Null
