@@ -243,7 +243,7 @@ function GetDefaultSettings
         "enableCodeAnalyzersOnTestApps"                 = $false
         "BCQuality"                                     = [ordered]@{
             "marketplaceRepo" = "https://github.com/microsoft/BCQuality"
-            "version"         = "1.7"
+            "version"         = "1.11"
             "enabledLayers"   = @()
             "disabledSkills"  = @()
             "knowledge"       = [ordered]@{
@@ -323,6 +323,11 @@ function GetDefaultSettings
         "pullRequestTrigger"                            = "pull_request"
         "skipDraftPullRequests"                         = $false
         "optionalPatternsForPrValidation"               = @()
+        "adminCenterApi"                                = [ordered]@{
+            "baseUrl"                                   = "https://api.businesscentral.dynamics.com"
+            "applicationFamily"                         = "BusinessCentral"
+            "operationTimeoutMinutes"                   = 30
+        }
         "bcptThresholds"                                = [ordered]@{
             "DurationWarning"                           = 10
             "DurationError"                             = 25
