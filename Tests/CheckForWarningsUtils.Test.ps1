@@ -178,7 +178,7 @@ Describe 'CheckForWarningsUtils.psm1 Tests' {
     Context 'Test-ForNewWarnings guards' {
         It 'compares the selected queue reference and never silently skips it if the artifact disappears' {
             $savedEnvironment = @{}
-            foreach ($name in @('GITHUB_BASE_REF', 'GITHUB_EVENT_NAME', '_ALGoMergeQueueBaseline', 'RUNNER_TEMP')) {
+            foreach ($name in @('GITHUB_BASE_REF', 'GITHUB_EVENT_NAME', '_ALGoMergeQueueBaseline', 'RUNNER_TEMP', 'GITHUB_API_URL', 'GITHUB_REPOSITORY')) {
                 $savedEnvironment[$name] = [Environment]::GetEnvironmentVariable($name)
             }
             try {
@@ -186,6 +186,8 @@ Describe 'CheckForWarningsUtils.psm1 Tests' {
                 $env:GITHUB_EVENT_NAME = 'pull_request'
                 $env:_ALGoMergeQueueBaseline = '{"runId":"42","sha":"parent"}'
                 $env:RUNNER_TEMP = $TestDrive
+                $env:GITHUB_API_URL = 'https://api.github.com'
+                $env:GITHUB_REPOSITORY = 'test/repo'
                 $buildOutput = Join-Path $TestDrive 'BuildOutput.txt'
                 Set-Content $buildOutput $warningLine1 -Encoding UTF8
                 Mock Import-Module -ModuleName CheckForWarningsUtils {}

@@ -1144,6 +1144,18 @@ function GetArtifactsFromWorkflowRun {
         [ref] $expiredArtifacts
     )
 
+    if ($env:GITHUB_EVENT_NAME -eq 'pull_request' -and $env:_ALGoMergeQueueBaseline) {
+        $baseline = $env:_ALGoMergeQueueBaseline | ConvertFrom-Json
+        if ($baseline.runId -eq $workflowRun -and $baseline.repository -eq $repository) {
+            $cachedArtifacts = Get-Content -LiteralPath $baseline.cachePath -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json
+            foreach ($project in $projects.Split(',')) {
+                $key = "$($project.Replace('\', '_').Replace('/', '_'))|$mask"
+                if ($cachedArtifacts.PSObject.Properties.Name -contains $key) { $cachedArtifacts.$key }
+            }
+            return
+        }
+    }
+
     Write-Host "Getting artifacts for workflow run $workflowRun, mask $mask, projects $projects and version $version"
 
     $headers = GetHeaders -token $token
@@ -1377,13 +1389,18 @@ function DownloadArtifact {
 
     Write-Host "Downloading artifact $($artifact.Name)"
     Write-Host $artifact.archive_download_url
-    if ([string]::IsNullOrEmpty($token)) {
-        $token = invoke-gh -silent -returnValue auth token
-    }
-    $headers = GetHeaders -token $token
     $foldername = Join-Path $path $artifact.Name
     $filename = "$foldername.zip"
-    InvokeWebRequest -Headers $headers -Uri $artifact.archive_download_url -OutFile $filename
+    if ($env:GITHUB_EVENT_NAME -eq 'pull_request' -and $artifact.PSObject.Properties.Name -contains 'baselineArchive') {
+        Copy-Item -LiteralPath $artifact.baselineArchive -Destination $filename -ErrorAction Stop
+    }
+    else {
+        if ([string]::IsNullOrEmpty($token)) {
+            $token = invoke-gh -silent -returnValue auth token
+        }
+        $headers = GetHeaders -token $token
+        InvokeWebRequest -Headers $headers -Uri $artifact.archive_download_url -OutFile $filename
+    }
     if ($unpack) {
         if (Test-Path $foldername) {
             Remove-Item $foldername -Recurse -Force

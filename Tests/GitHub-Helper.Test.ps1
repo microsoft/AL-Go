@@ -1,6 +1,40 @@
 ﻿Get-Module Github-Helper | Remove-Module -Force
 Import-Module (Join-Path $PSScriptRoot '..\Actions\Github-Helper.psm1' -Resolve)
 
+Describe "Validated merge-queue archive reuse" {
+    It 'serves the selected run from local archives for unpacked and zip consumers without network requests' {
+        $savedEvent = $env:GITHUB_EVENT_NAME
+        $savedBaseline = $env:_ALGoMergeQueueBaseline
+        try {
+            $env:GITHUB_EVENT_NAME = 'pull_request'
+            $source = Join-Path $TestDrive 'app.app'
+            Set-Content $source 'package' -Encoding UTF8
+            $archive = Join-Path $TestDrive 'validated.zip'
+            Compress-Archive -LiteralPath $source -DestinationPath $archive
+            $cachePath = Join-Path $TestDrive 'artifacts.json'
+            @{ 'P_Sub|Apps' = @{ id = 1; name = 'P_Sub-queue-Apps-PR'; archive_download_url = 'https://api.github.com/artifact'; baselineArchive = $archive } } |
+                ConvertTo-Json -Depth 5 | Set-Content $cachePath -Encoding UTF8
+            $env:_ALGoMergeQueueBaseline = @{ runId = '42'; repository = 'test/repo'; cachePath = $cachePath } | ConvertTo-Json -Compress
+            Mock InvokeWebRequest -ModuleName Github-Helper { throw 'Unexpected network request' }
+            $artifact = GetArtifactsFromWorkflowRun -workflowRun '42' -token 'dummy' -repository 'test/repo' -api_url 'https://api.github.com' -projects 'P/Sub' -mask 'Apps'
+            $destination = (New-Item (Join-Path $TestDrive 'consumer') -ItemType Directory).FullName
+            $zip = DownloadArtifact -token 'dummy' -artifact $artifact -path $destination
+            Test-Path $zip | Should -BeTrue
+            Remove-Item $zip
+            $folder = DownloadArtifact -token 'dummy' -artifact $artifact -path $destination -unpack
+            Get-Content (Join-Path $folder 'app.app') -Encoding UTF8 | Should -Be 'package'
+            Test-Path $archive | Should -BeTrue
+            Should -Invoke InvokeWebRequest -ModuleName Github-Helper -Times 0 -Exactly
+            Remove-Item $archive
+            { DownloadArtifact -token 'dummy' -artifact $artifact -path $destination } | Should -Throw
+        }
+        finally {
+            $env:GITHUB_EVENT_NAME = $savedEvent
+            $env:_ALGoMergeQueueBaseline = $savedBaseline
+        }
+    }
+}
+
 Describe "FindLatestSuccessfulCICDRun" {
     BeforeAll {
         . (Join-Path $PSScriptRoot '../Actions/AL-Go-Helper.ps1')

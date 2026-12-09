@@ -639,7 +639,7 @@
                 "useMergeQueueBaseline": {
                     "type": "boolean",
                     "default": false,
-                    "description": "Optional preview for PTE and AppSource pull_request modifiedApps builds: reuse a successful merge_group build on the exact first parent of the tested PR merge, with per-project/build-mode CI/CD fallback. Does not change CI/CD, shipping artifacts or project-matrix selection. See https://aka.ms/ALGoSettings#merge-queue-baselines"
+                    "description": "Optional preview for PTE and AppSource pull_request modifiedApps builds: reuse a successful full merge_group build on the exact first parent of the tested PR merge, with matching effective-settings provenance and per-project/build-mode CI/CD fallback. Enable for both PR and queue events; old artifacts without provenance fall back. Does not change CI/CD, shipping artifacts or project-matrix selection. See https://aka.ms/ALGoSettings#merge-queue-baselines"
                 },
                 "onSchedule": {
                     "type": "boolean"

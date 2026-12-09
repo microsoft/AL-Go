@@ -36,6 +36,7 @@ function Get-MergeQueueBaseline {
     }
     $run = FindSuccessfulMergeQueueRun -token $token -headSHA $parents[0] -retention $settings.incrementalBuilds.retentionDays
     if (!$run) { return }
+    Import-Module (Join-Path $PSScriptRoot '..\DetermineProjectsToBuild\DetermineProjectsToBuild.psm1') -DisableNameChecking
 
     $projects = @($project)
     if ($projectDependencies.ContainsKey($project)) {
@@ -43,6 +44,8 @@ function Get-MergeQueueBaseline {
     }
     $tempFolder = NewTemporaryFolder
     $alToolPath = ''
+    $selected = $false
+    $cachedArtifacts = @{}
     try {
         foreach ($baselineProject in ($projects | Select-Object -Unique)) {
             $projectSettings = $settings
@@ -53,9 +56,12 @@ function Get-MergeQueueBaseline {
                     $dependencyBuildMode = 'Default'
                 }
                 $projectSettings = ReadSettings -baseFolder $baseFolder -project $baselineProject -buildMode $dependencyBuildMode
+                $projectSettings.versioningStrategy = 15
+                $projectSettings.doNotSignApps = $true
                 $projectSettings.appBuild = [int32]::MaxValue
                 $projectSettings.appRevision = $projectSettings.runNumberOffset + [int]$env:GITHUB_RUN_NUMBER
             }
+            $settingsHash = Get-MergeQueueSettingsHash -settings $projectSettings
             ResolveProjectFolders -baseFolder $baseFolder -project $baselineProject -projectSettings ([ref] $projectSettings)
             $projectName = $baselineProject
             if (!$projectName -or $projectName -eq '.') { $projectName = $env:GITHUB_REPOSITORY -replace '.+/' }
@@ -68,8 +74,7 @@ function Get-MergeQueueBaseline {
             if (!$projectSettings.doNotBuildTests) {
                 $foldersByMask.TestApps = @($projectSettings.testFolders) + @($projectSettings.bcptTestFolders)
             }
-            $masks = @($foldersByMask.Keys | Where-Object { $foldersByMask[$_].Count -gt 0 })
-            if ($baselineProject -eq $project) { $masks += 'BuildOutput' }
+            $masks = @('BuildOutput') + @($foldersByMask.Keys | Where-Object { $foldersByMask[$_].Count -gt 0 })
             if ($projectSettings.generateDependencyArtifact) { $masks += 'Dependencies' }
             foreach ($mask in $masks) {
                 $artifacts = @(GetArtifactsFromWorkflowRun -workflowRun $run.id -token $token -api_url $env:GITHUB_API_URL -repository $env:GITHUB_REPOSITORY -mask "$prefix$mask" -projects $projectName)
@@ -77,8 +82,29 @@ function Get-MergeQueueBaseline {
                     OutputNotice "Merge-group run $($run.id) has no unique usable $prefix$mask artifact for $projectName; keeping CI/CD baseline."
                     return
                 }
+                $archive = DownloadArtifact -token $token -path $tempFolder -artifact $artifacts[0]
+                $folder = Join-Path $tempFolder "$($artifacts[0].id)"
+                Expand-Archive -LiteralPath $archive -DestinationPath $folder
+                $cachedArtifact = $artifacts[0] | ConvertTo-HashTable -recurse
+                $cachedArtifact.baselineArchive = $archive
+                $cachedArtifacts["$($projectName.Replace('\', '_').Replace('/', '_'))|$prefix$mask"] = $cachedArtifact
+                if ($mask -eq 'BuildOutput') {
+                    $logs = @(Get-ChildItem -LiteralPath $folder -Filter 'BuildOutput.txt' -File -Recurse)
+                    $markers = @($logs | Get-Content -Encoding UTF8 | Where-Object { $_.StartsWith('AL-Go merge-queue baseline: ') })
+                    if ($logs.Count -ne 1 -or $markers.Count -ne 1) {
+                        OutputNotice "Merge-group run $($run.id) has no unique compatibility provenance for $projectName; keeping CI/CD baseline."
+                        return
+                    }
+                    $metadata = $markers[0].Substring('AL-Go merge-queue baseline: '.Length) | ConvertFrom-Json | ConvertTo-HashTable -recurse
+                    $normalizedProject = $baselineProject
+                    if ($normalizedProject -eq '.') { $normalizedProject = '' }
+                    if ($metadata.version -ne 1 -or $metadata.runId -ne "$($run.id)" -or $metadata.sha -ne $run.head_sha -or
+                        $metadata.project -ne $normalizedProject -or $metadata.buildMode -ne $dependencyBuildMode -or $metadata.settingsHash -ne $settingsHash) {
+                        OutputNotice "Merge-group run $($run.id) has incompatible settings/provenance for $projectName ($dependencyBuildMode); keeping CI/CD baseline."
+                        return
+                    }
+                }
                 if ($mask -notin @('Apps', 'TestApps')) { continue }
-                $folder = DownloadArtifact -token $token -path $tempFolder -artifact $artifacts[0] -unpack
                 if (!$alToolPath) {
                     Import-Module (Join-Path $PSScriptRoot '..\.Modules\AlToolHelper.psm1') -DisableNameChecking
                     $alToolPath = GetAlToolPath
@@ -102,12 +128,15 @@ function Get-MergeQueueBaseline {
                 }
             }
         }
+        $cachePath = Join-Path $tempFolder 'artifacts.json'
+        $cachedArtifacts | ConvertTo-Json -Depth 99 -Compress | Set-Content -LiteralPath $cachePath -Encoding UTF8
+        $selected = $true
     }
     finally {
-        Remove-Item -LiteralPath $tempFolder -Recurse -Force
+        if (!$selected) { Remove-Item -LiteralPath $tempFolder -Recurse -Force }
     }
     OutputNotice "Using merge-group run $($run.id) at $($run.head_sha) as the PR app baseline for $project ($buildMode)."
-    return @{ runId = "$($run.id)"; sha = $run.head_sha; mergeSHA = $mergeSHA }
+    return @{ runId = "$($run.id)"; sha = $run.head_sha; mergeSHA = $mergeSHA; repository = $env:GITHUB_REPOSITORY; cachePath = $cachePath }
 }
 
 <#

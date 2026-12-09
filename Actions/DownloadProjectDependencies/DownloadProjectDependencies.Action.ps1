@@ -129,7 +129,10 @@ if ($mergeQueueBaseline) {
     $baselineWorkflowRunID = $mergeQueueBaseline.runId
     $mergeQueueBaselineJson = $mergeQueueBaseline | ConvertTo-Json -Compress
 }
-Add-Content -Encoding UTF8 -Path $env:GITHUB_ENV -Value "_ALGoMergeQueueBaseline=$mergeQueueBaselineJson"
+if ($env:GITHUB_EVENT_NAME -eq 'pull_request' -and $settings.incrementalBuilds['useMergeQueueBaseline']) {
+    $env:_ALGoMergeQueueBaseline = $mergeQueueBaselineJson
+    Add-Content -Encoding UTF8 -Path $env:GITHUB_ENV -Value "_ALGoMergeQueueBaseline=$mergeQueueBaselineJson"
+}
 $downloadedDependencies += DownloadDependenciesFromCurrentBuild -baseFolder $baseFolder -project $project -projectDependencies $projectDependencies -buildMode $buildMode -baselineWorkflowRunID $baselineWorkflowRunID -destinationPath $destinationPath -token $token
 Write-Host "::endgroup::"
 

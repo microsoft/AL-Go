@@ -14,6 +14,7 @@ Import-Module (Join-Path $PSScriptRoot "../Actions/DownloadProjectDependencies/D
 Describe "Merge-queue PR baseline selection" {
     BeforeAll {
         Import-Module (Join-Path $PSScriptRoot '../Actions/.Modules/AlToolHelper.psm1') -DisableNameChecking
+        Import-Module (Join-Path $PSScriptRoot '../Actions/DetermineProjectsToBuild/DetermineProjectsToBuild.psm1') -DisableNameChecking
     }
     BeforeEach {
         $script:savedQueueEnvironment = @{}
@@ -43,9 +44,34 @@ Describe "Merge-queue PR baseline selection" {
         }
         Mock FindSuccessfulMergeQueueRun -ModuleName DownloadProjectDependencies { @{ id = 42; head_sha = 'target-parent' } }
         Mock ResolveProjectFolders -ModuleName DownloadProjectDependencies {}
-        Mock NewTemporaryFolder -ModuleName DownloadProjectDependencies { (New-Item (Join-Path $TestDrive 'preflight') -ItemType Directory -Force).FullName }
-        Mock GetArtifactsFromWorkflowRun -ModuleName DownloadProjectDependencies { @{ id = 1; name = "$projects-$mask" } }
-        Mock DownloadArtifact -ModuleName DownloadProjectDependencies { Join-Path $TestDrive 'packages' }
+        Mock NewTemporaryFolder -ModuleName DownloadProjectDependencies { (New-Item (Join-Path $TestDrive ([guid]::NewGuid().ToString())) -ItemType Directory).FullName }
+        Mock GetArtifactsFromWorkflowRun -ModuleName DownloadProjectDependencies { @{ id = "$projects-$mask"; name = "$projects-$mask"; archive_download_url = 'https://api.github.com/artifact' } }
+        $script:queueProvenance = 'valid'
+        Mock DownloadArtifact -ModuleName DownloadProjectDependencies {
+            $archive = Join-Path $path "$($artifact.name).zip"
+            Set-Content $archive 'mock archive' -Encoding UTF8
+            return $archive
+        }
+        Mock Expand-Archive -ModuleName DownloadProjectDependencies {
+            New-Item $DestinationPath -ItemType Directory -Force | Out-Null
+            if ($LiteralPath -like '*BuildOutput.zip') {
+                $metadata = @{ version = 1; runId = '42'; sha = 'target-parent'; project = 'P'; buildMode = $script:queueParameters.buildMode; settingsHash = Get-MergeQueueSettingsHash -settings $script:queueSettings }
+                if ($LiteralPath -like '*OtherCountry-BuildOutput.zip') {
+                    $metadata.project = 'OtherCountry'
+                    $metadata.buildMode = 'Default'
+                    $metadata.settingsHash = Get-MergeQueueSettingsHash -settings $script:dependencySettings
+                }
+                switch ($script:queueProvenance) {
+                    'old' { Set-Content (Join-Path $DestinationPath 'BuildOutput.txt') 'Legacy compiler output' -Encoding UTF8; return }
+                    'different-settings' { $metadata.settingsHash = 'different' }
+                    'wrong-run' { $metadata.runId = '41' }
+                }
+                "AL-Go merge-queue baseline: $($metadata | ConvertTo-Json -Compress)" | Set-Content (Join-Path $DestinationPath 'BuildOutput.txt') -Encoding UTF8
+            }
+            else {
+                Copy-Item (Join-Path $TestDrive 'packages\*.app') $DestinationPath
+            }
+        }
         Mock GetAlToolPath -ModuleName DownloadProjectDependencies { 'altool' }
         Mock Get-AlAppManifest -ModuleName DownloadProjectDependencies { @{ id = 'app-id'; version = '1.0.2147483647.19' } }
     }
@@ -112,7 +138,7 @@ Describe "Merge-queue PR baseline selection" {
         if ($mask -eq 'TestApps') { $queueSettings.testFolders = @('Tests') }
         if ($mask -eq 'CleanApps') { $queueParameters.buildMode = 'Clean' }
         Mock GetArtifactsFromWorkflowRun -ModuleName DownloadProjectDependencies {
-            if ($mask -ne $script:missingQueueMask) { @{ id = 1; name = "$projects-$mask" } }
+            if ($mask -ne $script:missingQueueMask) { @{ id = "$projects-$mask"; name = "$projects-$mask" } }
         }
         Get-MergeQueueBaseline @queueParameters | Should -BeNullOrEmpty
     }
@@ -124,12 +150,51 @@ Describe "Merge-queue PR baseline selection" {
         Get-MergeQueueBaseline @queueParameters | Should -BeNullOrEmpty
     }
 
+    It 'validates and retains dependency artifacts using their supported build mode and effective settings' {
+        $queueParameters.projectDependencies = @{ P = @('OtherCountry') }
+        $queueParameters.buildMode = 'Clean'
+        $script:dependencySettings = $queueSettings.Clone()
+        $script:dependencySettings.buildModes = @('Default')
+        $script:dependencySettings.runNumberOffset = 0
+        $script:dependencySettings.versioningStrategy = 15
+        $script:dependencySettings.doNotSignApps = $true
+        New-Item (Join-Path $TestDrive 'OtherCountry\App') -ItemType Directory -Force | Out-Null
+        Copy-Item (Join-Path $TestDrive 'P\App\app.json') (Join-Path $TestDrive 'OtherCountry\App\app.json')
+        Mock ReadSettings -ModuleName DownloadProjectDependencies { $script:dependencySettings.Clone() }
+        $baseline = Get-MergeQueueBaseline @queueParameters
+        $baseline.runId | Should -Be '42'
+        $cache = Get-Content $baseline.cachePath -Encoding UTF8 | ConvertFrom-Json | ConvertTo-HashTable -recurse
+        $cache.Keys | Should -Contain 'OtherCountry|Apps'
+        $cache.Keys | Should -Contain 'OtherCountry|BuildOutput'
+        $cache.Keys | Should -Contain 'P|CleanApps'
+        Should -Invoke ReadSettings -ModuleName DownloadProjectDependencies -Times 1 -Exactly -ParameterFilter { $project -eq 'OtherCountry' -and $buildMode -eq 'Default' }
+    }
+
     It 'supports test-only projects without requiring an Apps artifact' {
         $queueSettings.appFolders = @()
         $queueSettings.testFolders = @('App')
         (Get-MergeQueueBaseline @queueParameters).runId | Should -Be '42'
         Should -Invoke GetArtifactsFromWorkflowRun -ModuleName DownloadProjectDependencies -Times 0 -Exactly -ParameterFilter { $mask -eq 'Apps' }
         Should -Invoke GetArtifactsFromWorkflowRun -ModuleName DownloadProjectDependencies -Times 1 -Exactly -ParameterFilter { $mask -eq 'TestApps' }
+    }
+
+    It 'keeps CI/CD before downloading packages when compatibility provenance is <provenance>' -TestCases @(
+        @{ provenance = 'old' }, @{ provenance = 'different-settings' }, @{ provenance = 'wrong-run' }
+    ) {
+        param($provenance)
+        $script:queueProvenance = $provenance
+        Get-MergeQueueBaseline @queueParameters | Should -BeNullOrEmpty
+        Should -Invoke DownloadArtifact -ModuleName DownloadProjectDependencies -Times 1 -Exactly
+        Should -Invoke GetAlToolPath -ModuleName DownloadProjectDependencies -Times 0 -Exactly
+    }
+
+    It 'keeps validated archives for all consumers, including when there was no CI/CD baseline' {
+        $baseline = Get-MergeQueueBaseline @queueParameters
+        $baseline.runId | Should -Be '42'
+        $cache = Get-Content $baseline.cachePath -Encoding UTF8 | ConvertFrom-Json | ConvertTo-HashTable -recurse
+        Test-Path -LiteralPath $cache['P|Apps'].baselineArchive | Should -BeTrue
+        Test-Path -LiteralPath $cache['P|BuildOutput'].baselineArchive | Should -BeTrue
+        Should -Invoke DownloadArtifact -ModuleName DownloadProjectDependencies -Times 2 -Exactly
     }
 
     It 'rejects a newer package on an old PR rerun, but accepts a lower queue offset' {

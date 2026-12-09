@@ -1,6 +1,64 @@
 . (Join-Path -Path $PSScriptRoot -ChildPath "..\AL-Go-Helper.ps1" -Resolve)
 
 <#
+.SYNOPSIS
+    Digests the effective ReadSettings inputs for merge-queue baseline compatibility.
+.DESCRIPTION
+    Excludes only incremental-build controls and revision/offset, which are checked
+    against actual packages instead. All other effective settings must match.
+#>
+function Get-MergeQueueSettingsHash {
+    param([hashtable] $settings)
+
+    function ConvertToCanonicalJson($value) {
+        if ($value -is [System.Collections.IDictionary]) {
+            $properties = @($value.Keys | Sort-Object -CaseSensitive | ForEach-Object {
+                "$(ConvertTo-Json -InputObject ([string]$_) -Compress):$(ConvertToCanonicalJson $value[$_])"
+            })
+            return "{$($properties -join ',')}"
+        }
+        if ($value -is [array]) {
+            return "[$((@($value | ForEach-Object { ConvertToCanonicalJson $_ })) -join ',')]"
+        }
+        return (ConvertTo-Json -InputObject $value -Depth 99 -Compress)
+    }
+
+    $inputs = $settings.Clone()
+    foreach ($name in @('incrementalBuilds', 'appRevision', 'runNumberOffset')) { $inputs.Remove($name) }
+    $hash = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        return [BitConverter]::ToString($hash.ComputeHash([Text.Encoding]::UTF8.GetBytes((ConvertToCanonicalJson $inputs)))).Replace('-', '').ToLowerInvariant()
+    }
+    finally { $hash.Dispose() }
+}
+
+<#
+.SYNOPSIS
+    Records compatibility provenance in the existing output of an opt-in full queue build.
+.DESCRIPTION
+    Old artifacts and incremental queue builds have no usable marker. No raw settings
+    or secrets are published. Called only after compilation has completed.
+#>
+function Add-MergeQueueBaselineMetadata {
+    param(
+        [string] $buildOutputFile,
+        [string] $project,
+        [string] $buildMode,
+        [string] $baselineWorkflowRunId
+    )
+
+    if ($env:GITHUB_EVENT_NAME -ne 'merge_group') { return }
+    $settings = $env:Settings | ConvertFrom-Json | ConvertTo-HashTable -recurse
+    if (!$settings.incrementalBuilds['useMergeQueueBaseline'] -or $settings.incrementalBuilds['onMerge_Group'] -or
+        ($baselineWorkflowRunId -and $baselineWorkflowRunId -ne '0')) { return }
+    $metadata = @{
+        version = 1; runId = $env:GITHUB_RUN_ID; sha = $env:GITHUB_SHA
+        project = $project; buildMode = $buildMode; settingsHash = Get-MergeQueueSettingsHash -settings $settings
+    }
+    Add-Content -LiteralPath $buildOutputFile -Encoding UTF8 -Value "AL-Go merge-queue baseline: $($metadata | ConvertTo-Json -Compress)"
+}
+
+<#
     .Synopsis
         Gets the modified files in a GitHub pull request.
     .PARAMETER headSHA

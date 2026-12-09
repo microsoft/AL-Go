@@ -1,5 +1,62 @@
 ﻿Import-Module (Join-Path $PSScriptRoot 'TestActionsHelper.psm1') -Force
 
+Describe "Merge-queue compatibility provenance" {
+    BeforeAll {
+        Import-Module (Join-Path $PSScriptRoot '../Actions/DetermineProjectsToBuild/DetermineProjectsToBuild.psm1') -DisableNameChecking
+    }
+
+    It 'matches reordered effective settings and offsets, but not changed compilation settings' {
+        $queue = @{ preprocessorSymbols = @('A', 'B'); workspaceCompilation = @{ enabled = $true }; appRevision = 10; runNumberOffset = 0; incrementalBuilds = @{ onMerge_Group = $false } }
+        $pr = @{ incrementalBuilds = @{ onPull_Request = $true }; runNumberOffset = 60000; appRevision = 60020; workspaceCompilation = @{ enabled = $true }; preprocessorSymbols = @('A', 'B') }
+        Get-MergeQueueSettingsHash $queue | Should -Be (Get-MergeQueueSettingsHash $pr)
+        $pr.preprocessorSymbols = @('A', 'C')
+        Get-MergeQueueSettingsHash $queue | Should -Not -Be (Get-MergeQueueSettingsHash $pr)
+        $pr.preprocessorSymbols = @('A', 'B')
+        $pr.workspaceCompilation.enabled = $false
+        Get-MergeQueueSettingsHash $queue | Should -Not -Be (Get-MergeQueueSettingsHash $pr)
+    }
+
+    It 'publishes a run-bound marker only after opt-in full queue compilation' {
+        $savedEnvironment = @{}
+        foreach ($name in @('GITHUB_EVENT_NAME', 'GITHUB_SHA', 'GITHUB_RUN_ID', 'Settings')) {
+            $savedEnvironment[$name] = [Environment]::GetEnvironmentVariable($name)
+        }
+        try {
+            $env:GITHUB_EVENT_NAME = 'merge_group'
+            $env:GITHUB_SHA = 'queue-sha'
+            $env:GITHUB_RUN_ID = '42'
+            $env:Settings = '{"incrementalBuilds":{"useMergeQueueBaseline":true},"preprocessorSymbols":["A"]}'
+            $log = Join-Path $TestDrive 'BuildOutput.txt'
+            Set-Content $log 'Compiler output' -Encoding UTF8
+            Add-MergeQueueBaselineMetadata -buildOutputFile $log -project 'P' -buildMode 'Clean' -baselineWorkflowRunId '0'
+            $lines = @(Get-Content $log -Encoding UTF8)
+            $lines | Should -HaveCount 2
+            $metadata = $lines[1].Substring('AL-Go merge-queue baseline: '.Length) | ConvertFrom-Json
+            $metadata.runId | Should -Be '42'
+            $metadata.sha | Should -Be 'queue-sha'
+            $metadata.project | Should -Be 'P'
+            $metadata.buildMode | Should -Be 'Clean'
+            $metadata.settingsHash | Should -Be (Get-MergeQueueSettingsHash @{ incrementalBuilds = @{}; preprocessorSymbols = @('A') })
+            foreach ($eventName in @('pull_request', 'push')) {
+                $env:GITHUB_EVENT_NAME = $eventName
+                Add-MergeQueueBaselineMetadata -buildOutputFile $log -baselineWorkflowRunId '0'
+            }
+            $env:GITHUB_EVENT_NAME = 'merge_group'
+            Add-MergeQueueBaselineMetadata -buildOutputFile $log -baselineWorkflowRunId '123'
+            $env:Settings = '{"incrementalBuilds":{"useMergeQueueBaseline":true,"onMerge_Group":true}}'
+            Add-MergeQueueBaselineMetadata -buildOutputFile $log -baselineWorkflowRunId '0'
+            $env:Settings = '{"incrementalBuilds":{"useMergeQueueBaseline":false}}'
+            Add-MergeQueueBaselineMetadata -buildOutputFile $log -baselineWorkflowRunId '0'
+            @(Get-Content $log -Encoding UTF8) | Should -HaveCount 2
+        }
+        finally {
+            foreach ($name in $savedEnvironment.Keys) {
+                [Environment]::SetEnvironmentVariable($name, $savedEnvironment[$name])
+            }
+        }
+    }
+}
+
 Describe "Get-ProjectsToBuild" {
     BeforeAll {
         . (Join-Path -Path $PSScriptRoot -ChildPath "../Actions/AL-Go-Helper.ps1" -Resolve)

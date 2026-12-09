@@ -317,6 +317,7 @@ try {
     }
 
     Trace-Information -message "Compilation completed. Compiled $(@($appFiles).Count) apps, $(@($testAppFiles).Count) test apps and $(@($bcptTestAppFiles).Count) BCPT test apps."
+    Add-MergeQueueBaselineMetadata -buildOutputFile (Join-Path $projectFolder 'BuildOutput.txt') -project $project -buildMode $buildMode -baselineWorkflowRunId $baselineWorkflowRunId
 
     # Check for new warnings. This action produces the compiler output when workspace compilation is
     # enabled, so the new-warning check runs here (RunPipeline skips it in that case).

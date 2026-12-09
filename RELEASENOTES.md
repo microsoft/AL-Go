@@ -10,7 +10,7 @@ Merge-group builds now evaluate branch-conditioned settings against the event's 
 
 ### Merge-queue baselines for PR validation (preview)
 
-The optional `incrementalBuilds.useMergeQueueBaseline` setting (default `false`) lets PR app-level incremental builds reuse successful merge-queue artifacts on the exact parent of the tested merge, with per-project/build-mode fallback to CI/CD. CI/CD and shipping artifacts remain unchanged. See [eligibility and preview limitations](Scenarios/settings.md#merge-queue-baselines-preview).
+The optional `incrementalBuilds.useMergeQueueBaseline` setting (default `false`) lets PR app-level incremental builds reuse successful merge-queue artifacts on the exact parent of the tested merge, with per-project/build-mode fallback to CI/CD. Only new full queue builds with matching effective-settings provenance qualify; old artifacts fall back. Validated downloads are reused within the job. CI/CD and shipping artifacts remain unchanged. See [eligibility and preview limitations](Scenarios/settings.md#merge-queue-baselines-preview).
 
 ### Optional draft PR build skipping
 
