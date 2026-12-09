@@ -60,6 +60,14 @@ You might have noticed that there are two settings in the repository settings fi
 
 `"githubRunner"` is used for build/test jobs, which require more memory and a container.
 
+## Shared-host resource ownership and cleanup
+
+Build jobs use unique resource names and clean up when finished. Update AL-Go actions for all jobs sharing a host.
+
+When `cacheImageName` is nonempty, maintenance removes containers labeled `creator=AL-Go` after [`cacheKeepDays`](https://aka.ms/ALGoSettings#cachekeepdays) days stopped (default 3), across repositories on the host. Custom creation overrides must preserve this label. Unlabeled containers and abandoned compiler folders require manual cleanup.
+
+Caches remain shared. Setting `cacheKeepDays` to 0 can disrupt concurrent builds; some caches clear regardless of retention.
+
 ## Additional info on build performance
 
 1. Running 6 CI/CD workflows simultanously, causes 1 workflow to wait as I only had 5 runners.
