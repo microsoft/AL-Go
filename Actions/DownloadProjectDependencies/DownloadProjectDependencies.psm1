@@ -2,6 +2,115 @@ Import-Module -Name (Join-Path $PSScriptRoot '../Github-Helper.psm1')
 . (Join-Path -Path $PSScriptRoot -ChildPath "../AL-Go-Helper.ps1" -Resolve)
 
 <#
+.SYNOPSIS
+    Selects an opt-in merge-queue baseline for one PR build dimension.
+.DESCRIPTION
+    Keeps the CI/CD baseline unless the checkout is the event's PR test merge and
+    its first parent has a successful merge-group build with usable artifacts for
+    this project and its dependencies. Package versions must not exceed this PR's
+    versions, including when rerunning an older PR run.
+#>
+function Get-MergeQueueBaseline {
+    param(
+        [string] $token,
+        [string] $baseFolder,
+        [string] $project,
+        [string] $buildMode,
+        [hashtable] $projectDependencies,
+        [hashtable] $settings
+    )
+
+    if ($env:GITHUB_EVENT_NAME -ne 'pull_request' -or
+        !$settings.incrementalBuilds['useMergeQueueBaseline'] -or
+        !$settings.incrementalBuilds.onPull_Request -or $settings.incrementalBuilds.mode -ne 'modifiedApps') {
+        return
+    }
+
+    $ghEvent = Get-Content $env:GITHUB_EVENT_PATH -Encoding UTF8 | ConvertFrom-Json | ConvertTo-HashTable -recurse
+    $mergeSHA = RunAndCheck git -C $baseFolder rev-parse HEAD
+    # cat-file retains parent identities even in actions/checkout's shallow checkout.
+    $parents = @(RunAndCheck git -C $baseFolder cat-file -p HEAD | Where-Object { $_ -match '^parent ' } | ForEach-Object { $_.Substring(7) })
+    if ($mergeSHA -ne $env:GITHUB_SHA -or $parents.Count -ne 2 -or $parents[1] -ne $ghEvent.pull_request.head.sha) {
+        OutputNotice "Checkout is not the event's PR test merge; keeping CI/CD baseline."
+        return
+    }
+    $run = FindSuccessfulMergeQueueRun -token $token -headSHA $parents[0] -retention $settings.incrementalBuilds.retentionDays
+    if (!$run) { return }
+
+    $projects = @($project)
+    if ($projectDependencies.ContainsKey($project)) {
+        $projects += @($projectDependencies[$project])
+    }
+    $tempFolder = NewTemporaryFolder
+    $alToolPath = ''
+    try {
+        foreach ($baselineProject in ($projects | Select-Object -Unique)) {
+            $projectSettings = $settings
+            $dependencyBuildMode = $buildMode
+            if ($baselineProject -ne $project) {
+                $projectSettings = ReadSettings -baseFolder $baseFolder -project $baselineProject
+                if ($buildMode -ne 'Default' -and $projectSettings.buildModes -notcontains $buildMode) {
+                    $dependencyBuildMode = 'Default'
+                }
+                $projectSettings = ReadSettings -baseFolder $baseFolder -project $baselineProject -buildMode $dependencyBuildMode
+                $projectSettings.appBuild = [int32]::MaxValue
+                $projectSettings.appRevision = $projectSettings.runNumberOffset + [int]$env:GITHUB_RUN_NUMBER
+            }
+            ResolveProjectFolders -baseFolder $baseFolder -project $baselineProject -projectSettings ([ref] $projectSettings)
+            $projectName = $baselineProject
+            if (!$projectName -or $projectName -eq '.') { $projectName = $env:GITHUB_REPOSITORY -replace '.+/' }
+            $prefix = ''
+            if ($dependencyBuildMode -ne 'Default') { $prefix = $dependencyBuildMode }
+            $foldersByMask = @{
+                Apps = @($projectSettings.appFolders)
+                TestApps = @()
+            }
+            if (!$projectSettings.doNotBuildTests) {
+                $foldersByMask.TestApps = @($projectSettings.testFolders) + @($projectSettings.bcptTestFolders)
+            }
+            $masks = @($foldersByMask.Keys | Where-Object { $foldersByMask[$_].Count -gt 0 })
+            if ($baselineProject -eq $project) { $masks += 'BuildOutput' }
+            if ($projectSettings.generateDependencyArtifact) { $masks += 'Dependencies' }
+            foreach ($mask in $masks) {
+                $artifacts = @(GetArtifactsFromWorkflowRun -workflowRun $run.id -token $token -api_url $env:GITHUB_API_URL -repository $env:GITHUB_REPOSITORY -mask "$prefix$mask" -projects $projectName)
+                if ($artifacts.Count -ne 1) {
+                    OutputNotice "Merge-group run $($run.id) has no unique usable $prefix$mask artifact for $projectName; keeping CI/CD baseline."
+                    return
+                }
+                if ($mask -notin @('Apps', 'TestApps')) { continue }
+                $folder = DownloadArtifact -token $token -path $tempFolder -artifact $artifacts[0] -unpack
+                if (!$alToolPath) {
+                    Import-Module (Join-Path $PSScriptRoot '..\.Modules\AlToolHelper.psm1') -DisableNameChecking
+                    $alToolPath = GetAlToolPath
+                }
+                $manifests = @{}
+                foreach ($appFile in (Get-ChildItem -LiteralPath $folder -Filter '*.app' -Recurse -File)) {
+                    $manifest = Get-AlAppManifest -appFile $appFile.FullName -alToolPath $alToolPath
+                    if (!$manifests.ContainsKey($manifest.id) -or [version]$manifest.version -gt $manifests[$manifest.id]) {
+                        $manifests[$manifest.id] = [version]$manifest.version
+                    }
+                }
+                foreach ($appFolder in $foldersByMask[$mask]) {
+                    $appJsonPath = Join-Path (Join-Path $baseFolder $baselineProject) (Join-Path $appFolder 'app.json')
+                    $appJson = Get-Content $appJsonPath -Encoding UTF8 | ConvertFrom-Json | ConvertTo-HashTable -recurse
+                    $sourceVersion = [version]$appJson.version
+                    $targetVersion = [version]"$($sourceVersion.Major).$($sourceVersion.Minor).$($projectSettings.appBuild).$($projectSettings.appRevision)"
+                    if (!$manifests.ContainsKey($appJson.id) -or $manifests[$appJson.id] -gt $targetVersion) {
+                        OutputNotice "Merge-group run $($run.id) has a missing or newer package for $appFolder; keeping CI/CD baseline."
+                        return
+                    }
+                }
+            }
+        }
+    }
+    finally {
+        Remove-Item -LiteralPath $tempFolder -Recurse -Force
+    }
+    OutputNotice "Using merge-group run $($run.id) at $($run.head_sha) as the PR app baseline for $project ($buildMode)."
+    return @{ runId = "$($run.id)"; sha = $run.head_sha; mergeSHA = $mergeSHA }
+}
+
+<#
     .SYNOPSIS
     Tests if a file is a ZIP archive by checking for the "PK" magic bytes.
     .PARAMETER Path
@@ -459,4 +568,4 @@ function Write-DependencyFileWarnings {
     }
 }
 
-Export-ModuleMember -Function Get-AppFilesFromUrl, Get-AppFilesFromLocalPath, Get-DependenciesFromInstallApps, Get-DependencyArtifactPattern, Resolve-DependencyFiles, Write-DependencyFileWarnings
+Export-ModuleMember -Function Get-AppFilesFromUrl, Get-AppFilesFromLocalPath, Get-DependenciesFromInstallApps, Get-DependencyArtifactPattern, Resolve-DependencyFiles, Write-DependencyFileWarnings, Get-MergeQueueBaseline

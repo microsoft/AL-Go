@@ -176,6 +176,39 @@ Describe 'CheckForWarningsUtils.psm1 Tests' {
     }
 
     Context 'Test-ForNewWarnings guards' {
+        It 'compares the selected queue reference and never silently skips it if the artifact disappears' {
+            $savedEnvironment = @{}
+            foreach ($name in @('GITHUB_BASE_REF', 'GITHUB_EVENT_NAME', '_ALGoMergeQueueBaseline', 'RUNNER_TEMP')) {
+                $savedEnvironment[$name] = [Environment]::GetEnvironmentVariable($name)
+            }
+            try {
+                $env:GITHUB_BASE_REF = 'main'
+                $env:GITHUB_EVENT_NAME = 'pull_request'
+                $env:_ALGoMergeQueueBaseline = '{"runId":"42","sha":"parent"}'
+                $env:RUNNER_TEMP = $TestDrive
+                $buildOutput = Join-Path $TestDrive 'BuildOutput.txt'
+                Set-Content $buildOutput $warningLine1 -Encoding UTF8
+                Mock Import-Module -ModuleName CheckForWarningsUtils {}
+                Mock Trace-Information -ModuleName CheckForWarningsUtils {}
+                Mock GetArtifactsFromWorkflowRun -ModuleName CheckForWarningsUtils { @{ id = 1 } }
+                Mock DownloadArtifact -ModuleName CheckForWarningsUtils {
+                    Set-Content (Join-Path $path 'reference.txt') $script:warningLine1 -Encoding UTF8
+                }
+                $parameters = @{ token = 'token'; project = 'P1'; settings = @{ failOn = 'newWarning' }; buildMode = 'Default'; prBuildOutputFile = $buildOutput; baselineWorkflowRunId = '42' }
+                { Test-ForNewWarnings @parameters } | Should -Not -Throw
+                Should -Invoke GetArtifactsFromWorkflowRun -ModuleName CheckForWarningsUtils -Times 1 -Exactly -ParameterFilter { $workflowRun -eq '42' -and $mask -eq 'BuildOutput' }
+                Mock GetArtifactsFromWorkflowRun -ModuleName CheckForWarningsUtils {}
+                { Test-ForNewWarnings @parameters } | Should -Throw '*refusing to skip warning comparison*'
+                $env:_ALGoMergeQueueBaseline = ''
+                { Test-ForNewWarnings @parameters } | Should -Not -Throw
+            }
+            finally {
+                foreach ($name in $savedEnvironment.Keys) {
+                    [Environment]::SetEnvironmentVariable($name, $savedEnvironment[$name])
+                }
+            }
+        }
+
         It 'Returns without checking when the build is not a pull request' {
             $savedBaseRef = $ENV:GITHUB_BASE_REF
             try {

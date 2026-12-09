@@ -1083,7 +1083,49 @@ function FindLatestSuccessfulCICDRun {
 }
 
 <#
-    Gets the non-expired artifacts from the specified CICD run.
+.SYNOPSIS
+    Finds a successful merge-group run of the current workflow on an exact commit.
+.DESCRIPTION
+    Only completed, successful merge_group runs in this repository within the retention
+    window are eligible. Ordinary pull-request runs are never baseline candidates.
+#>
+function FindSuccessfulMergeQueueRun {
+    param(
+        [string] $token,
+        [string] $headSHA,
+        [int] $retention,
+        [string] $repository = $env:GITHUB_REPOSITORY,
+        [string] $api_url = $env:GITHUB_API_URL
+    )
+
+    . (Join-Path $PSScriptRoot 'AL-Go-Helper.ps1')
+    $headers = GetHeaders -token $token -api_url $api_url -repository $repository
+    $currentRun = (Invoke-CommandWithRetry -ScriptBlock {
+        InvokeWebRequest -Headers $headers -Uri "$api_url/repos/$repository/actions/runs/$env:GITHUB_RUN_ID"
+    }).Content | ConvertFrom-Json | ConvertTo-HashTable -recurse
+    $created = [Uri]::EscapeDataString(">$([DateTime]::UtcNow.AddDays(-$retention).ToString('o'))")
+    $sha = [Uri]::EscapeDataString($headSHA)
+    $page = 1
+    while ($true) {
+        $uri = "$api_url/repos/$repository/actions/workflows/$($currentRun.workflow_id)/runs?event=merge_group&status=success&head_sha=$sha&created=$created&per_page=100&page=$page"
+        $runs = (Invoke-CommandWithRetry -ScriptBlock {
+            InvokeWebRequest -Headers $headers -Uri $uri
+        }).Content | ConvertFrom-Json | ConvertTo-HashTable -recurse
+        if (!$runs.workflow_runs) { break }
+        foreach ($run in $runs.workflow_runs) {
+            if ($run.event -eq 'merge_group' -and $run.status -eq 'completed' -and
+                $run.conclusion -eq 'success' -and $run.head_sha -eq $headSHA -and
+                $run.workflow_id -eq $currentRun.workflow_id -and $run.repository.full_name -eq $repository) {
+                return $run
+            }
+        }
+        $page++
+    }
+    Write-Host "No successful merge-group run found on exact PR merge parent $headSHA; keeping CI/CD baseline."
+}
+
+<#
+    Gets the non-expired artifacts from the specified workflow run.
 #>
 function GetArtifactsFromWorkflowRun {
     param (

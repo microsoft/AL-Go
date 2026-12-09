@@ -3,17 +3,23 @@
 <#
     .Synopsis
         Gets the modified files in a GitHub pull request.
+    .PARAMETER headSHA
+        Optional validated PR test-merge SHA for merge-queue baseline comparisons.
 #>
 function Get-ModifiedFiles {
     param(
         [Parameter(HelpMessage = "The baseline SHA", Mandatory = $true)]
-        [string] $baselineSHA
+        [string] $baselineSHA,
+        [string] $headSHA = ''
     )
 
     Push-Location $ENV:GITHUB_WORKSPACE
     try {
         $ghEvent = Get-Content $env:GITHUB_EVENT_PATH -Encoding UTF8 | ConvertFrom-Json
-        if ($ghEvent.PSObject.Properties.name -eq 'pull_request') {
+        if ($headSHA) {
+            Invoke-CommandWithRetry -ScriptBlock { RunAndCheck git fetch origin $baselineSHA | Out-Host }
+        }
+        elseif ($ghEvent.PSObject.Properties.name -eq 'pull_request') {
             $headSHA = $ghEvent.pull_request.head.sha
             Write-Host "Using head SHA $headSHA from pull request"
             Invoke-CommandWithRetry -ScriptBlock { RunAndCheck git fetch origin $headSHA | Out-Host }
