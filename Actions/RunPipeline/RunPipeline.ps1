@@ -113,12 +113,25 @@ function Get-SeparateTestActionIneligibilityReasons {
 }
 
 $containerBaseFolder = $null
+$containerBaseFolderCreated = $false
 $projectPath = $null
 
 try {
     . (Join-Path -Path $PSScriptRoot -ChildPath "..\AL-Go-Helper.ps1" -Resolve)
+    Initialize-BuildResources
+    $containerName = GetContainerName
     Import-Module (Join-Path $PSScriptRoot '..\TelemetryHelper.psm1' -Resolve)
     DownloadAndImportBcContainerHelper
+    $defaultNewContainerParameters = $bcContainerHelperConfig.defaultNewContainerParameters | ConvertTo-HashTable -recurse
+    $additionalParameters = @()
+    if ($defaultNewContainerParameters.ContainsKey('additionalParameters')) {
+        $additionalParameters = @($defaultNewContainerParameters.additionalParameters)
+    }
+    if ($additionalParameters -notcontains '--label creator=AL-Go') {
+        $additionalParameters += '--label creator=AL-Go'
+    }
+    $defaultNewContainerParameters.additionalParameters = $additionalParameters
+    $bcContainerHelperConfig.defaultNewContainerParameters = $defaultNewContainerParameters
     Import-Module (Join-Path -Path $PSScriptRoot -ChildPath "..\DetermineProjectsToBuild\DetermineProjectsToBuild.psm1" -Resolve) -DisableNameChecking
 
     if ($isWindows) {
@@ -129,8 +142,6 @@ try {
             docker pull --quiet $using:genericImageName
         } | Out-Null
     }
-
-    $containerName = GetContainerName($project)
 
     $ap = "$ENV:GITHUB_ACTION_PATH".Split('\')
     $branch = $ap[$ap.Count-2]
@@ -155,10 +166,11 @@ try {
         $allVolumes = "{$(((docker volume ls --format "'{{.Name}}': '{{.Mountpoint}}'") -join ",").Replace('\','\\').Replace("'",'"'))}" | ConvertFrom-Json | ConvertTo-HashTable
         $containerBaseFolder = Join-Path $allVolumes.hostHelperFolder $containerName
         if (Test-Path $containerBaseFolder) {
-            Remove-Item -Path $containerBaseFolder -Recurse -Force
+            throw "Build staging folder '$containerBaseFolder' already exists. It will not be replaced."
         }
         Write-Host "Creating temp folder"
         New-Item -Path $containerBaseFolder -ItemType Directory | Out-Null
+        $containerBaseFolderCreated = $true
         Copy-Item -Path $ENV:GITHUB_WORKSPACE -Destination $containerBaseFolder -Recurse -Force
         $baseFolder = Join-Path $containerBaseFolder (Get-Item -Path $ENV:GITHUB_WORKSPACE).BaseName
     }
@@ -385,7 +397,8 @@ try {
         $imageName = $settings.cacheImageName
         if ($imageName) {
             OutputGroupStart -Message "Flush ContainerHelper Cache"
-            Flush-ContainerHelperCache -cache 'all,exitedcontainers' -keepdays $settings.cacheKeepDays
+            # Retain shared caches and stopped AL-Go container maintenance, but never sweep compiler folders.
+            Flush-ContainerHelperCache -cache 'calSourceCache,filesCache,bcartifacts,alSourceCache,applicationCache,bakFolderCache,bcnuget,images,exitedcontainers,algocontainersonly' -keepdays $settings.cacheKeepDays
             OutputGroupEnd
         }
     }
@@ -409,8 +422,6 @@ try {
     # compiler warnings. Pass '' so Run-AlPipeline doesn't delete it at startup (it purges buildOutputFile
     # even though it won't recompile the prebuilt apps), preserving it for the build output artifact.
     $runAlPipelineBuildOutputFile = if ($settings.workspaceCompilation.enabled) { '' } else { $buildOutputFile }
-
-    Add-Content -Encoding UTF8 -Path $env:GITHUB_ENV -Value "containerName=$containerName"
 
     Set-Location $projectPath
     $scriptOverrides = Get-ScriptOverrides -ALGoFolderName $ALGoFolderName -OverrideScriptNames $runAlPipelineOverrides
@@ -679,9 +690,15 @@ finally {
     catch {
         Write-Host "Error getting event log from container: $($_.Exception.Message)"
     }
-    if ($containerBaseFolder -and (Test-Path $containerBaseFolder) -and $projectPath -and (Test-Path $projectPath)) {
-        Write-Host "Removing temp folder"
-        Remove-Item -Path (Join-Path $projectPath '*') -Recurse -Force
-        Write-Host "Done"
+    try {
+        if ($containerBaseFolderCreated -and $containerBaseFolder -and (Test-Path -LiteralPath $containerBaseFolder)) {
+            Write-Host "Removing temp folder"
+            Set-Location $env:GITHUB_WORKSPACE
+            Remove-Item -LiteralPath $containerBaseFolder -Recurse -Force
+            Write-Host "Done"
+        }
+    }
+    catch {
+        OutputWarning -message "Build staging folder cleanup failed: $($_.Exception.Message)"
     }
 }
