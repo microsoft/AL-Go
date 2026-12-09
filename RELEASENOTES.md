@@ -1,3 +1,6 @@
+### New `CheckDowngrade` action
+
+The new `CheckDowngrade` action can fail a workflow when an app artifact has a lower version than the corresponding app installed in a Business Central environment. The check is opt-in through the [`failOnAppVersionDowngrade`](https://aka.ms/algosettings#failOnAppVersionDowngrade) setting, which can be set in repository/project settings or per environment in `DeployTo<environmentName>`. When enabled, the CI/CD and Publish To Environment workflows run the check before deploying to the environment. The `Deploy` action re-validates installed versions before installing or upgrading dependencies and again immediately before publishing (for both Dev and PTE scopes), to detect version changes since the initial check. A downgrade detected before dependency installation leaves the environment unchanged; a failure at the final check does not roll back dependency changes already made. The check is skipped for environments deployed using a custom `.github/DeployTo<EnvironmentType>.ps1` script.
 ### PTE deployment on BC 29 and later
 
 AL-Go now uses the Admin Center API for PTE deployment on BC 29 and later. Earlier versions continue using Automation; on BC 29+, an initial authentication or authorization failure falls back to Automation with a warning.
