@@ -37,15 +37,28 @@ function Get-NormalizedWarningDescription {
     )
 
     if ($RepositoryRoot) {
-        $root = $RepositoryRoot.Replace('\', '/').TrimEnd('/')
-        $rootPattern = [regex]::Escape($root).Replace('/', '[\\/]')
-        $Description = [regex]::Replace($Description, "(?<quote>['`"])(?<path>$rootPattern[\\/][^'`"\r\n]+)\k<quote>", {
+        $root = $RepositoryRoot.Replace('\', '/').TrimEnd('/') + '/'
+        $comparison = [StringComparison]::Ordinal
+        if ($root -match '^(?:[A-Za-z]:/|//)') {
+            $comparison = [StringComparison]::OrdinalIgnoreCase
+        }
+        $pathPattern = '"(?<path>[^"\r\n]+)"'
+        # More than two apostrophes cannot distinguish quoted values from apostrophes in paths.
+        if ([regex]::Matches($Description, "'").Count -eq 2) {
+            $pathPattern += "|'(?<path>[^'\r\n]+)'"
+        }
+        $Description = [regex]::Replace($Description, $pathPattern, {
             param($match)
-            $relativePath = $match.Groups['path'].Value.Substring($root.Length + 1).Replace('\', '/')
+            $path = $match.Groups['path'].Value.Replace('\', '/')
+            if (-not $path.StartsWith($root, $comparison) -or $path.Length -eq $root.Length) {
+                return $match.Value
+            }
+            $relativePath = $path.Substring($root.Length)
             if ($relativePath.Split('/') -contains '..') {
                 return $match.Value
             }
-            return $match.Groups['quote'].Value + '{repository}/' + $relativePath + $match.Groups['quote'].Value
+            $quote = $match.Value.Substring(0, 1)
+            return $quote + '{repository}/' + $relativePath + $quote
         })
     }
 

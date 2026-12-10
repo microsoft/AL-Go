@@ -150,11 +150,19 @@ Describe 'CheckForWarningsUtils.psm1 Tests' {
             @{ description = "File 'D:\a\repo[1]-other\src\File.txt'."; expected = "File 'D:\a\repo[1]-other\src\File.txt'." }
             @{ description = "File 'E:\external\src\File.txt'."; expected = "File 'E:\external\src\File.txt'." }
             @{ description = "File 'D:\a\repo[1]\..\external\File.txt'."; expected = "File 'D:\a\repo[1]\..\external\File.txt'." }
+            @{ description = "File 'd:\A\REPO[1]\src\MyFile.txt'."; expected = "File '{repository}/src/MyFile.txt'." }
+            @{ description = 'File "\\SERVER\SHARE\Repo\src\MyFile.txt".'; repositoryRoot = '\\server\share\repo'; expected = 'File "{repository}/src/MyFile.txt".' }
+            @{ description = "File '/work/Repo/src/MyFile.txt'."; repositoryRoot = '/work/repo'; expected = "File '/work/Repo/src/MyFile.txt'." }
+            @{ description = "File '/work/repo/src/MyFile.txt'."; repositoryRoot = '/work/repo'; expected = "File '{repository}/src/MyFile.txt'." }
+            @{ description = "File 'D:\a\repo[1]\O'Brien\..\..\external\file.txt'."; expected = "File 'D:\a\repo[1]\O'Brien\..\..\external\file.txt'." }
+            @{ description = "File 'D:\a\repo[1]\O'Brien\file.txt'."; expected = "File 'D:\a\repo[1]\O'Brien\file.txt'." }
+            @{ description = 'File "D:\a\repo[1]\O''Brien\file.txt".'; expected = 'File "{repository}/O''Brien/file.txt".' }
+            @{ description = 'File "D:\a\repo[1]\O''Brien\..\..\external\file.txt".'; expected = 'File "D:\a\repo[1]\O''Brien\..\..\external\file.txt".' }
         ) {
-            param($description, $expected)
-            InModuleScope CheckForWarningsUtils -Parameters @{ description = $description; expected = $expected } {
-                param($description, $expected)
-                Get-NormalizedWarningDescription -Description $description -RepositoryRoot 'D:\a\repo[1]' | Should -Be $expected
+            param($description, $expected, $repositoryRoot = 'D:\a\repo[1]')
+            InModuleScope CheckForWarningsUtils -Parameters @{ description = $description; expected = $expected; repositoryRoot = $repositoryRoot } {
+                param($description, $expected, $repositoryRoot)
+                Get-NormalizedWarningDescription -Description $description -RepositoryRoot $repositoryRoot | Should -BeExactly $expected
             }
         }
 
