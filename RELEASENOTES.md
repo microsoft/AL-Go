@@ -43,6 +43,8 @@ Optional repository settings below show the defaults; ordinary deployments need 
 
 ### Issues
 
+- Workspace build outputs now record the repository root so warning comparison can ignore checkout-root differences between runners. Both builds must contain this metadata; historical baselines retain strict path comparison until rebuilt.
+
 - Updated dotnet sign to version 0.9.1-beta.26552.4.
 
 - Issue 2453 - Prevent parallel build modes from sharing container names or removing each other's containers.

@@ -2,6 +2,16 @@
 
 Compile AL apps by using workspace compilation from the ALTool
 
+With `failOn: newWarning`, quoted diagnostic paths inside the repository are compared
+relative to the checkout root recorded in each build output, so changing runners
+does not introduce warnings. Different relative paths, diagnostic codes, and message
+text still count as changes.
+
+Historical build artifacts do not record the repository root. Until the baseline
+has been rebuilt with this version of AL-Go, path comparison remains unchanged and
+AL-Go emits a warning about the missing metadata. Per-app compiler paths are not
+used to guess the historical repository root.
+
 ## INPUT
 
 ### ENV variables
