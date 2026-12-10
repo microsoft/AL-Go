@@ -43,7 +43,7 @@ Optional repository settings below show the defaults; ordinary deployments need 
 
 ### Issues
 
-- Workspace build outputs now record the repository root so warning comparison can ignore checkout-root differences between runners. Both builds must contain this metadata; historical baselines retain strict path comparison until rebuilt.
+- Workspace build outputs now record the repository root so warning comparison can ignore checkout-root differences between runners.
 
 - Updated dotnet sign to version 0.9.1-beta.26552.4.
 
