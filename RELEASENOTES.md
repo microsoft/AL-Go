@@ -1,7 +1,3 @@
-### PR builds on new branches
-
-When the target branch has no baseline CI/CD build, PR builds skip the `failOn: newWarning` comparison instead of failing while downloading artifacts.
-
 ### AL-Go settings schema
 
 The settings schema now recognizes `enableAppSourceCop`, `enablePerTenantExtensionCop`, `CICDPushBranches`, `CICDPullRequestBranches`, `BcContainerHelperVersion`, `trustedNuGetFeeds`, `ConditionalSettings`, `workflowSchedule`, and `workflowConcurrency`.
@@ -46,6 +42,8 @@ Optional repository settings below show the defaults; ordinary deployments need 
 ```
 
 ### Issues
+
+- When the target branch has no baseline CI/CD build, PR builds skip the `failOn: newWarning` comparison instead of failing while downloading artifacts.
 
 - Updated dotnet sign to version 0.9.1-beta.26552.4.
 
