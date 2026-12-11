@@ -1,3 +1,20 @@
+### AL-Go settings schema
+
+The settings schema now recognizes `enableAppSourceCop`, `enablePerTenantExtensionCop`, `CICDPushBranches`, `CICDPullRequestBranches`, `BcContainerHelperVersion`, `trustedNuGetFeeds`, `ConditionalSettings`, `workflowSchedule`, and `workflowConcurrency`.
+
+### Improved file handling in Update AL-Go System Files
+
+- Update AL-Go System Files now uses the latest repository settings from a custom template, such as `customALGoFiles`, in the same update rather than applying them on the next run.
+  - Workflow dependency depth is also determined using these refreshed settings, ensuring enough sequential build jobs are generated for the configured projects.
+- Default AL-Go file rules and `customALGoFiles.filesToInclude` now also resolve files from the original AL-Go template when they are absent from the custom template; `filesToExclude` applies to these files too.
+  - **Breaking change:** standard workflows or scripts intentionally deleted from a custom template can be recreated in consumer repositories. To keep them absent, add matching `customALGoFiles.filesToExclude` entries to the custom template's `.github/AL-Go-Settings.json` before updating consumers.
+- `filesToExclude` now respects destination mappings from `filesToInclude`, including renamed files and per-project destinations. Existing files are removed unless another included source targets the same destination.
+- Use `destinationName` in `filesToInclude` to rename included files at the destination.
+- Update AL-Go System Files now ignores trigger-based conditional settings when selecting files and generating workflows, including during CI/CD update checks.
+- For safety, the update validates selected source paths before reading file contents and destination paths before writing or removing files. These operations are blocked when a path redirects through a symbolic link or junction, or its physical location cannot be verified.
+
+### BCQuality content updated to v1.11
+
 ### Job-owned cleanup on shared self-hosted runners
 
 Build jobs now use unique resource names and job-specific cleanup to avoid removing another job's containers or compiler folders. Automatic stopped-container maintenance is restricted to AL-Go-labeled containers, using `cacheKeepDays` retention. See [shared-host cleanup](Scenarios/SelfHostedGitHubRunner.md#shared-host-resource-ownership-and-cleanup).
@@ -25,6 +42,10 @@ Optional repository settings below show the defaults; ordinary deployments need 
 ```
 
 ### Issues
+
+- When the target branch has no baseline CI/CD build, PR builds skip the `failOn: newWarning` comparison instead of failing while downloading artifacts.
+
+- Updated dotnet sign to version 0.9.1-beta.26552.4.
 
 - Issue 2453 - Prevent parallel build modes from sharing container names or removing each other's containers.
 

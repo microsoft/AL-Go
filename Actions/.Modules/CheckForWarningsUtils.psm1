@@ -177,6 +177,11 @@ function Test-ForNewWarnings {
             return
         }
 
+        if (-not $baselineWorkflowRunId -or $baselineWorkflowRunId -eq '0') {
+            Write-Host "::notice::No baseline CI/CD build is available for the target branch. Skipping the check for new warnings."
+            return
+        }
+
         Import-Module (Join-Path $PSScriptRoot "..\Github-Helper.psm1" -Resolve) -DisableNameChecking
         Import-Module (Join-Path $PSScriptRoot "..\TelemetryHelper.psm1" -Resolve) -DisableNameChecking
 
