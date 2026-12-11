@@ -453,6 +453,7 @@ Describe "Deploy Action Tests" {
     Context "failOnAppVersionDowngrade wiring" {
         BeforeAll {
             Import-Module (Join-Path $scriptRoot "Deploy.psm1") -Force
+            Import-Module (Join-Path $scriptRoot "..\.Modules\AdminCenterApi.psm1") -DisableNameChecking
             . (Join-Path $PSScriptRoot "..\Actions\AL-Go-Helper.ps1" -Resolve)
             DownloadAndImportBcContainerHelper -baseFolder $([System.IO.Path]::GetTempPath())
 
@@ -481,7 +482,9 @@ Describe "Deploy Action Tests" {
             Mock GetAppsAndDependenciesFromArtifacts { return @('/tmp/app1.app'), @() }
             Mock Sort-AppFilesByDependencies { }
             Mock CheckInstalledApps { $script:checkBeforePublish = -not $script:publishCalled }
-            Mock Publish-PerTenantExtensionApps { $script:publishCalled = $true }
+            Mock Initialize-AdminCenterAuthContext { }
+            Mock Initialize-PTEPublishingApi { }
+            Mock PublishPTEApps { $script:publishCalled = $true }
             Mock Publish-BcContainerApp { $script:publishCalled = $true }
             Mock UnpublishOldAppVersions { }
         }
@@ -496,7 +499,7 @@ Describe "Deploy Action Tests" {
             InvokeDeploy -scope 'PTE' -settings @{ "failOnAppVersionDowngrade" = $true }
 
             Assert-MockCalled CheckInstalledApps -Exactly 2  -ParameterFilter { $failOnDowngrade -eq $true }
-            Assert-MockCalled Publish-PerTenantExtensionApps -Exactly 1
+            Assert-MockCalled PublishPTEApps -Exactly 1
             $script:checkBeforePublish | Should -BeTrue
         }
 
@@ -534,7 +537,7 @@ Describe "Deploy Action Tests" {
             InvokeDeploy -scope 'PTE' -settings @{ "failOnAppVersionDowngrade" = $true }
 
             Assert-MockCalled OutputError -Exactly 1 -ParameterFilter { $message -like "*Downgrade check failed*" }
-            Assert-MockCalled Publish-PerTenantExtensionApps -Times 0
+            Assert-MockCalled PublishPTEApps -Times 0
         }
     }
 }

@@ -25,6 +25,7 @@ Param(
 $errorActionPreference = "Stop"; $ProgressPreference = "SilentlyContinue"; Set-StrictMode -Version 2.0
 
 Import-Module (Join-Path -Path $PSScriptRoot -ChildPath "..\Deploy\Deploy.psm1" -Resolve)
+Import-Module (Join-Path -Path $PSScriptRoot -ChildPath "..\.Modules\AdminCenterApi.psm1" -Resolve) -DisableNameChecking
 . (Join-Path -Path $PSScriptRoot -ChildPath "..\AL-Go-Helper.ps1" -Resolve)
 
 $settings = $env:Settings | ConvertFrom-Json | ConvertTo-HashTable -recurse
@@ -80,7 +81,7 @@ if ($null -eq $bcAuthContext) {
 }
 
 # Validate the apps that the Deploy action will deploy (including test apps when includeTestAppsInSandboxEnvironment is enabled)
-$appsToDeploy, $null = GetAppsAndDependenciesFromArtifacts -token $token -artifactsFolder $artifactsFolder -deploymentSettings $deploymentSettings -artifactsVersion $artifactsVersion
+$appsToDeploy, $dependencies = GetAppsAndDependenciesFromArtifacts -token $token -artifactsFolder $artifactsFolder -deploymentSettings $deploymentSettings -artifactsVersion $artifactsVersion
 $appsToDeploy = @($appsToDeploy | Where-Object { $_ })
 
 if (-not $appsToDeploy) {
@@ -88,30 +89,45 @@ if (-not $appsToDeploy) {
     return
 }
 
-$installedApps = Get-BcInstalledExtensions -bcAuthContext $bcAuthContext -environment $deploymentSettings.EnvironmentName |
-    Where-Object { $_.isInstalled }
-
-$violations = @()
-foreach ($appFile in $appsToDeploy) {
-    $appJson = Get-AppJsonFromAppFile -appFile $appFile
-    $installedApp = $installedApps | Where-Object { $_.id -eq $appJson.id }
-    if (-not $installedApp) {
-        continue
+# Select the installed-app reader the same way Deploy does, so a custom Admin Center target (adminCenterApi.baseUrl, applicationFamily) is honored
+$environmentUrl = "$($bcContainerHelperConfig.baseUrl.TrimEnd('/'))/$($bcAuthContext.tenantId)/$($deploymentSettings.EnvironmentName)"
+$response = Invoke-RestMethod -UseBasicParsing -Method Get -Uri "$environmentUrl/deployment/url"
+if ($response.Status -eq "DoesNotExist") {
+    throw "Environment with name $($deploymentSettings.EnvironmentName) does not exist in the current authorization context."
+}
+if ($response.Status -ne "Ready") {
+    throw "Environment with name $($deploymentSettings.EnvironmentName) is not ready (Status is $($response.Status))."
+}
+$sandboxEnvironment = ($response.environmentType -eq 1)
+$scope = $deploymentSettings['Scope']
+if ($null -eq $scope) {
+    if ($settings['type'] -eq 'AppSource App' -or ($sandboxEnvironment -and !($bcAuthContext['ClientSecret'] -or $bcAuthContext['ClientAssertion']))) {
+        $scope = 'Dev'
     }
-
-    $artifactVersion = [version]::new($appJson.version)
-    $installedVersion = [version]::new($installedApp.versionMajor, $installedApp.versionMinor, $installedApp.versionBuild, $installedApp.versionRevision)
-
-    if ($artifactVersion -lt $installedVersion) {
-        $violations += "App '$($appJson.name)' is already installed in version $installedVersion, which is higher than artifact version $artifactVersion."
+    else {
+        $scope = 'PTE'
     }
 }
-
-if ($violations.Count -gt 0) {
-    $violations | ForEach-Object {
-        Write-Host "::Error::$_"
-    }
-    throw "Downgrade check failed: one or more apps in the artifact are lower than installed versions in '$environmentName'."
+elseif (@('Dev','PTE') -notcontains $scope) {
+    throw "Invalid Scope $($scope). Valid values are Dev and PTE."
 }
+$hasPTEDependencies = $false
+if ($scope -eq 'Dev' -and $deploymentSettings['DependencyInstallMode'] -ne 'ignore') {
+    foreach ($dependency in @($dependencies | Where-Object { $_ })) {
+        $dependencyJson = Get-AppJsonFromAppFile -appFile $dependency
+        if ($dependencyJson.idRanges.from -ge 50000 -and $dependencyJson.idRanges.from -lt 100000) {
+            $hasPTEDependencies = $true
+            break
+        }
+    }
+}
+if ($scope -eq 'PTE' -or $hasPTEDependencies) {
+    $adminAuthContext = $bcAuthContext.Clone()
+    Initialize-AdminCenterAuthContext -authContext $adminAuthContext -settings $settings `
+        -preserveScopes:([bool]($authContextParams['scopes'] -or $authContextParams['resource']))
+    Initialize-PTEPublishingApi -bcAuthContext $bcAuthContext -environment $deploymentSettings.EnvironmentName
+}
+
+CheckInstalledApps -bcAuthContext $bcAuthContext -environment $deploymentSettings.EnvironmentName -appFiles $appsToDeploy -failOnDowngrade
 
 Write-Host "Downgrade check passed for environment '$environmentName'."

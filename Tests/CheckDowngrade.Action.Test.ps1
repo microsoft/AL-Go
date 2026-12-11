@@ -15,8 +15,11 @@ Describe "CheckDowngrade Action Tests" {
 
         function DownloadAndImportBcContainerHelper {}
         function New-BcAuthContext {}
-        function Get-BcInstalledExtensions { Param($bcAuthContext, $environment) $null = $bcAuthContext, $environment }
-        function Get-AppJsonFromAppFile {}
+        function global:Get-BcInstalledExtensions { Param($bcAuthContext, $environment) $null = $bcAuthContext, $environment }
+        function global:Get-AppJsonFromAppFile {}
+        function Invoke-RestMethod {}
+        function Initialize-AdminCenterAuthContext {}
+        $global:bcContainerHelperConfig = @{ baseUrl = 'https://businesscentral.dynamics.com' }
 
         [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseDeclaredVarsMoreThanAssignments', 'deploymentEnvironmentsJson', Justification = 'False positive.')]
         $deploymentEnvironmentsJson = @{
@@ -40,8 +43,19 @@ Describe "CheckDowngrade Action Tests" {
         Mock DownloadAndImportBcContainerHelper {}
         Mock New-BcAuthContext { @{ tenantId = 'tenant' } }
         Mock Get-BcInstalledExtensions { @() }
+        Mock Get-BcInstalledExtensions -ModuleName Deploy { @() }
+        Mock Invoke-RestMethod { @{ Status = 'Ready'; environmentType = 1 } }
+        Mock Initialize-AdminCenterAuthContext {}
+        Mock Initialize-PTEPublishingApi {}
         Mock GetAppsAndDependenciesFromArtifacts { return @('Test.app'), @() }
         Mock Get-AppJsonFromAppFile {
+            @{
+                id = '00000000-0000-0000-0000-000000000001'
+                name = 'Test App'
+                version = '1.0.0.0'
+            }
+        }
+        Mock Get-AppJsonFromAppFile -ModuleName Deploy {
             @{
                 id = '00000000-0000-0000-0000-000000000001'
                 name = 'Test App'
@@ -79,7 +93,7 @@ Describe "CheckDowngrade Action Tests" {
         CheckDowngrade -environmentName 'Sandbox' -artifactsFolder '.artifacts' -deploymentEnvironmentsJson $deploymentEnvironmentsJson
 
         Should -Invoke DownloadAndImportBcContainerHelper -Times 0
-        Should -Invoke Get-BcInstalledExtensions -Times 0
+        Should -Invoke Get-BcInstalledExtensions -ModuleName Deploy -Times 0
     }
 
     It 'Is enabled when the environment-specific setting overrides the global setting with true' {
@@ -92,7 +106,7 @@ Describe "CheckDowngrade Action Tests" {
 
         CheckDowngrade -environmentName 'Sandbox' -artifactsFolder '.artifacts' -deploymentEnvironmentsJson $deploymentEnvironmentsJson
 
-        Should -Invoke Get-BcInstalledExtensions -Times 1
+        Should -Invoke Get-BcInstalledExtensions -ModuleName Deploy -Times 1
     }
 
     It 'Skips the check when a custom deployment script exists for the environment type' {
@@ -103,7 +117,7 @@ Describe "CheckDowngrade Action Tests" {
             Should -Not -Throw
         Should -Invoke DownloadAndImportBcContainerHelper -Times 0
         Should -Invoke New-BcAuthContext -Times 0
-        Should -Invoke Get-BcInstalledExtensions -Times 0
+        Should -Invoke Get-BcInstalledExtensions -ModuleName Deploy -Times 0
     }
 
     It 'Runs the check when a custom deployment script exists only for another environment type' {
@@ -111,7 +125,7 @@ Describe "CheckDowngrade Action Tests" {
 
         CheckDowngrade -environmentName 'Sandbox' -artifactsFolder '.artifacts' -deploymentEnvironmentsJson $deploymentEnvironmentsJson
 
-        Should -Invoke Get-BcInstalledExtensions -Times 1
+        Should -Invoke Get-BcInstalledExtensions -ModuleName Deploy -Times 1
     }
 
     It 'Skips the check for CD when no AuthContext exists and continuousDeployment is not set' {
@@ -120,7 +134,7 @@ Describe "CheckDowngrade Action Tests" {
         { CheckDowngrade -environmentName 'Sandbox' -artifactsFolder '.artifacts' -deploymentEnvironmentsJson $deploymentEnvironmentsJson } |
             Should -Not -Throw
         Should -Invoke New-BcAuthContext -Times 0
-        Should -Invoke Get-BcInstalledExtensions -Times 0
+        Should -Invoke Get-BcInstalledExtensions -ModuleName Deploy -Times 0
     }
 
     It 'Fails for CD when no AuthContext exists and continuousDeployment is set' {
@@ -144,7 +158,7 @@ Describe "CheckDowngrade Action Tests" {
     }
 
     It 'Fails when an artifact version is lower than the installed version' {
-        Mock Get-BcInstalledExtensions {
+        Mock Get-BcInstalledExtensions -ModuleName Deploy {
             @{
                 id = '00000000-0000-0000-0000-000000000001'
                 isInstalled = $true
@@ -167,7 +181,14 @@ Describe "CheckDowngrade Action Tests" {
                 version = '2.0.0.0'
             }
         }
-        Mock Get-BcInstalledExtensions {
+        Mock Get-AppJsonFromAppFile -ModuleName Deploy {
+            @{
+                id = '00000000-0000-0000-0000-000000000001'
+                name = 'Test App'
+                version = '2.0.0.0'
+            }
+        }
+        Mock Get-BcInstalledExtensions -ModuleName Deploy {
             @{
                 id = '00000000-0000-0000-0000-000000000001'
                 isInstalled = $true
@@ -184,7 +205,7 @@ Describe "CheckDowngrade Action Tests" {
 
     It 'Validates only the apps selected for deployment' {
         Mock GetAppsAndDependenciesFromArtifacts { return @(), @('Dependency.app') }
-        Mock Get-BcInstalledExtensions {
+        Mock Get-BcInstalledExtensions -ModuleName Deploy {
             @{
                 id = '00000000-0000-0000-0000-000000000001'
                 isInstalled = $true
@@ -198,6 +219,30 @@ Describe "CheckDowngrade Action Tests" {
         { CheckDowngrade -environmentName 'Sandbox' -artifactsFolder '.artifacts' -deploymentEnvironmentsJson $deploymentEnvironmentsJson } |
             Should -Not -Throw
         Should -Invoke Get-AppJsonFromAppFile -Times 0
+        Should -Invoke Get-AppJsonFromAppFile -ModuleName Deploy -Times 0
+    }
+
+    It 'Initializes the Admin Center target before reading installed apps with PTE scope' {
+        $env:Settings = @{
+            "failOnAppVersionDowngrade" = $true
+            "DeployToSandbox" = @{ "Scope" = "PTE" }
+        } | ConvertTo-Json -Depth 10 -Compress
+
+        CheckDowngrade -environmentName 'Sandbox' -artifactsFolder '.artifacts' -deploymentEnvironmentsJson $deploymentEnvironmentsJson
+
+        Should -Invoke Initialize-AdminCenterAuthContext -Times 1
+        Should -Invoke Initialize-PTEPublishingApi -Times 1 -ParameterFilter { $environment -eq 'sandbox-bc' }
+    }
+
+    It 'Does not initialize the Admin Center target with Dev scope' {
+        $env:Settings = @{
+            "failOnAppVersionDowngrade" = $true
+            "DeployToSandbox" = @{ "Scope" = "Dev" }
+        } | ConvertTo-Json -Depth 10 -Compress
+
+        CheckDowngrade -environmentName 'Sandbox' -artifactsFolder '.artifacts' -deploymentEnvironmentsJson $deploymentEnvironmentsJson
+
+        Should -Invoke Initialize-PTEPublishingApi -Times 0
     }
 
     It 'Includes test apps when includeTestAppsInSandboxEnvironment is enabled' {
@@ -244,6 +289,6 @@ Describe "CheckDowngrade Action Tests" {
             $deploymentSettings.buildMode -eq 'Special' -and
             $deploymentSettings.excludeAppIds -contains '00000000-0000-0000-0000-000000000002'
         }
-        Should -Invoke Get-BcInstalledExtensions -Times 1 -ParameterFilter { $environment -eq 'override-bc' }
+        Should -Invoke Get-BcInstalledExtensions -ModuleName Deploy -Times 1 -ParameterFilter { $environment -eq 'override-bc' }
     }
 }
