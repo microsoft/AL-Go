@@ -176,6 +176,18 @@ Describe 'CheckForWarningsUtils.psm1 Tests' {
     }
 
     Context 'Test-ForNewWarnings guards' {
+        It 'Skips the PR warning check when the baseline run ID is "<runId>"' -TestCases @(@{ runId = '0' }, @{ runId = '' }) {
+            param($runId)
+            $savedBaseRef = $ENV:GITHUB_BASE_REF
+            try {
+                $ENV:GITHUB_BASE_REF = 'releases/29.1'
+                { Test-ForNewWarnings -settings @{ failOn = 'newWarning' } -buildMode 'Default' -prBuildOutputFile (Join-Path $TestDrive 'BuildOutput.txt') -baselineWorkflowRunId $runId } | Should -Not -Throw
+            }
+            finally {
+                $ENV:GITHUB_BASE_REF = $savedBaseRef
+            }
+        }
+
         It 'Returns without checking when the build is not a pull request' {
             $savedBaseRef = $ENV:GITHUB_BASE_REF
             try {
