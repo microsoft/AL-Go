@@ -1091,7 +1091,7 @@ function FindLatestSuccessfulCICDRun {
 .PARAMETER token
     GitHub access token used to read workflow runs.
 .PARAMETER headSHA
-    Required exact candidate commit SHA: the verified PR test merge's first parent.
+    Required exact candidate commit SHA, supplied from the PR event's base.sha.
 .PARAMETER retention
     Maximum candidate age in days, measured from run creation against the current UTC time.
 .PARAMETER repository
@@ -1131,7 +1131,7 @@ function FindSuccessfulMergeQueueRun {
         }
         $page++
     }
-    Write-Host "No successful merge-group run found on exact PR merge parent $headSHA; keeping CI/CD baseline."
+    Write-Host "No successful merge-group run found on exact PR event base $headSHA; keeping CI/CD baseline."
 }
 
 <#

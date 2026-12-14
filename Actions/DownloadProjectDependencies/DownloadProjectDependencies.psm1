@@ -7,7 +7,7 @@ Import-Module -Name (Join-Path $PSScriptRoot '../Github-Helper.psm1')
 .PARAMETER token
     GitHub access token used for candidate and artifact lookup.
 .PARAMETER baseFolder
-    Local repository root whose checked-out commit is validated against the PR event.
+    Local repository root used to resolve project settings and artifact requirements.
 .PARAMETER project
     Repository-relative project path; '.' or empty denotes the root project.
 .PARAMETER buildMode
@@ -37,24 +37,13 @@ function Get-MergeQueueBaseline {
     }
 
     $ghEvent = Get-Content $env:GITHUB_EVENT_PATH -Encoding UTF8 | ConvertFrom-Json | ConvertTo-HashTable -recurse
-    $mergeSHA = RunAndCheck git -C $baseFolder rev-parse HEAD
-    # cat-file retains parent identities even in actions/checkout's shallow checkout.
-    $commitLines = RunAndCheck git -C $baseFolder cat-file -p HEAD
-    $parents = @()
-    foreach ($line in $commitLines) {
-        if ($line -eq '') { break }
-        if ($line -match '^parent (\S+)$') {
-            $parents += $Matches[1]
-        }
+    $targetCommitSHA = if ($ghEvent['pull_request'] -and $ghEvent['pull_request']['base']) {
+        $ghEvent['pull_request']['base']['sha']
     }
-    $targetCommitSHA = $null
-    $prHeadSHA = $null
-    if ($parents.Count -eq 2) {
-        $targetCommitSHA = $parents[0]
-        $prHeadSHA = $parents[1]
-    }
-    if ($mergeSHA -ne $env:GITHUB_SHA -or $parents.Count -ne 2 -or $prHeadSHA -ne $ghEvent.pull_request.head.sha) {
-        OutputNotice "Checkout is not the event's PR test merge; keeping CI/CD baseline."
+    # The built-in PR workflow checks out the immutable GITHUB_SHA supplied with the event.
+    $mergeSHA = $env:GITHUB_SHA
+    if ([string]::IsNullOrWhiteSpace($targetCommitSHA) -or [string]::IsNullOrWhiteSpace($mergeSHA)) {
+        OutputNotice "PR event base SHA or GITHUB_SHA is missing; keeping CI/CD baseline."
         return
     }
 

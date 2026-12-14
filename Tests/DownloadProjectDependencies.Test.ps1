@@ -132,7 +132,7 @@ Describe "Merge-queue baseline caller selection" {
         $env:GITHUB_EVENT_PATH = Join-Path $TestDrive 'event.json'
         $env:GITHUB_SHA = 'merge'
         $env:GITHUB_ENV = Join-Path $TestDrive "$([guid]::NewGuid()).env"
-        '{"pull_request":{"head":{"sha":"pr-head"}}}' | Set-Content $env:GITHUB_EVENT_PATH -Encoding UTF8
+        '{"pull_request":{"base":{"sha":"target-parent"},"head":{"sha":"pr-head"}}}' | Set-Content $env:GITHUB_EVENT_PATH -Encoding UTF8
         $queueSettings = @{ incrementalBuilds = @{ useMergeQueueBaseline = $true; onPull_Request = $true; mode = 'modifiedApps'; retentionDays = 7 } }
         $env:Settings = $queueSettings | ConvertTo-Json -Depth 3 -Compress
         $baselineWorkflowRunID = '123'
@@ -141,10 +141,7 @@ Describe "Merge-queue baseline caller selection" {
         $buildMode = 'Default'
         $projectDependencies = @{ P = @('Dependency') }
         $token = 'dummy'
-        Mock RunAndCheck -ModuleName DownloadProjectDependencies {
-            if ($args -contains 'rev-parse') { return 'merge' }
-            @('tree tree-sha', 'parent target-parent', 'parent pr-head')
-        }
+        Mock RunAndCheck -ModuleName DownloadProjectDependencies { throw 'Baseline selection must not inspect local Git refs or parents' }
         Mock FindSuccessfulMergeQueueRun -ModuleName DownloadProjectDependencies { @{ id = 42; head_sha = 'target-parent' } }
         Mock Test-MergeQueueBaselineArtifacts -ModuleName DownloadProjectDependencies { $true }
     }
@@ -202,55 +199,31 @@ Describe "Merge-queue baseline caller selection" {
         Should -Invoke Test-MergeQueueBaselineArtifacts -ModuleName DownloadProjectDependencies -Times 0 -Exactly
     }
 
-    It 'rejects an invalid, stale or unrelated merge checkout: <case>' -TestCases @(
-        @{ case = 'no-parents' }, @{ case = 'head-only' }, @{ case = 'multiple-parents' }, @{ case = 'message-parent' }, @{ case = 'stale' }, @{ case = 'unrelated' }
+    It 'keeps CI/CD without querying candidates when a required event SHA is missing: <case>' -TestCases @(
+        @{ case = 'no-pr' }, @{ case = 'no-base' }, @{ case = 'no-base-sha' }, @{ case = 'blank-base-sha' }, @{ case = 'no-merge-sha' }
     ) {
         param($case)
-        if ($case -eq 'stale') { $env:GITHUB_SHA = 'another-merge' }
-        if ($case -eq 'unrelated') { '{"pull_request":{"head":{"sha":"another-head"}}}' | Set-Content $env:GITHUB_EVENT_PATH -Encoding UTF8 }
-        if ($case -in @('no-parents', 'head-only', 'multiple-parents', 'message-parent')) {
-            $script:checkoutParents = switch ($case) {
-                'no-parents' { 'tree tree-sha' }
-                'head-only' { 'parent target-parent' }
-                'multiple-parents' { @('parent target-parent', 'parent pr-head', 'parent another-head') }
-                'message-parent' { @('parent target-parent', '', 'parent pr-head') }
-            }
-            Mock RunAndCheck -ModuleName DownloadProjectDependencies {
-                if ($args -contains 'rev-parse') { return 'merge' }
-                $script:checkoutParents
-            }
+        switch ($case) {
+            'no-pr' { '{}' | Set-Content $env:GITHUB_EVENT_PATH -Encoding UTF8 }
+            'no-base' { '{"pull_request":{"head":{"sha":"pr-head"}}}' | Set-Content $env:GITHUB_EVENT_PATH -Encoding UTF8 }
+            'no-base-sha' { '{"pull_request":{"base":{"ref":"main"}}}' | Set-Content $env:GITHUB_EVENT_PATH -Encoding UTF8 }
+            'blank-base-sha' { '{"pull_request":{"base":{"sha":" "}}}' | Set-Content $env:GITHUB_EVENT_PATH -Encoding UTF8 }
+            'no-merge-sha' { $env:GITHUB_SHA = '' }
         }
         . $selectBaseline
         $baselineWorkflowRunID | Should -Be '123'
         Should -Invoke FindSuccessfulMergeQueueRun -ModuleName DownloadProjectDependencies -Times 0 -Exactly
     }
 
-    It 'reads both real merge parents from a depth-one checkout without treating message lines as parents' {
-        $source = Join-Path $TestDrive 'source'
-        $baseFolder = Join-Path $TestDrive 'shallow'
-        RunAndCheck git init --quiet --initial-branch=main $source
-        RunAndCheck git -C $source config user.name 'Test User'
-        RunAndCheck git -C $source config user.email 'test@example.com'
-        RunAndCheck git -C $source -c commit.gpgsign=false commit --quiet --allow-empty -m 'initial'
-        RunAndCheck git -C $source checkout --quiet -b feature
-        RunAndCheck git -C $source -c commit.gpgsign=false commit --quiet --allow-empty -m 'PR'
-        $prHead = RunAndCheck git -C $source rev-parse HEAD
-        RunAndCheck git -C $source checkout --quiet main
-        RunAndCheck git -C $source -c commit.gpgsign=false commit --quiet --allow-empty -m 'target'
-        $script:targetParent = RunAndCheck git -C $source rev-parse HEAD
-        RunAndCheck git -C $source -c commit.gpgsign=false merge --quiet --no-ff feature -m 'test merge' -m "parent $('f' * 40)"
-        $env:GITHUB_SHA = RunAndCheck git -C $source rev-parse HEAD
-        @{ pull_request = @{ head = @{ sha = $prHead } } } | ConvertTo-Json -Depth 3 | Set-Content $env:GITHUB_EVENT_PATH -Encoding UTF8
-        RunAndCheck git clone --quiet --depth=1 ([uri]$source).AbsoluteUri $baseFolder
-        (RunAndCheck git -C $baseFolder rev-list --count HEAD) | Should -Be '1'
-        $script:runCommand = (Get-Command RunAndCheck).ScriptBlock
-        Mock RunAndCheck -ModuleName DownloadProjectDependencies { & $script:runCommand @args }
-        Mock FindSuccessfulMergeQueueRun -ModuleName DownloadProjectDependencies { @{ id = 42; head_sha = $script:targetParent } }
-
+    It 'uses the event base and merge SHAs without consulting a newer local target branch' {
+        Mock RunAndCheck -ModuleName DownloadProjectDependencies { 'newer-main-sha' }
         . $selectBaseline
-
         $baselineWorkflowRunID | Should -Be '42'
-        Should -Invoke FindSuccessfulMergeQueueRun -ModuleName DownloadProjectDependencies -Times 1 -Exactly -ParameterFilter { $headSHA -eq $script:targetParent }
+        $baseline = (Get-Content $env:GITHUB_ENV -Encoding UTF8).Substring('_ALGoMergeQueueBaseline='.Length) | ConvertFrom-Json
+        $baseline.sha | Should -Be 'target-parent'
+        $baseline.mergeSHA | Should -Be 'merge'
+        Should -Invoke FindSuccessfulMergeQueueRun -ModuleName DownloadProjectDependencies -Times 1 -Exactly -ParameterFilter { $headSHA -eq 'target-parent' }
+        Should -Invoke RunAndCheck -ModuleName DownloadProjectDependencies -Times 0 -Exactly
     }
 
     It 'propagates <stage> errors without selecting a new baseline' -TestCases @(

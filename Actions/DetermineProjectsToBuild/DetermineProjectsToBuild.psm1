@@ -4,7 +4,7 @@
     .Synopsis
         Gets the modified files in a GitHub pull request.
     .PARAMETER headSHA
-        Optional validated PR test-merge SHA for merge-queue baseline comparisons.
+        Optional event-supplied PR test-merge SHA for merge-queue baseline comparisons.
 #>
 function Get-ModifiedFiles {
     param(
