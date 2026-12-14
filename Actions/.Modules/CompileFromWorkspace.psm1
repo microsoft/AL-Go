@@ -1013,6 +1013,7 @@ function New-BuildOutputFile {
     )
     # Create the file path for the build output
     New-Item -Path $BuildOutputPath -ItemType File -Force | Out-Null
+    Set-Content -Path $BuildOutputPath -Value "AL-Go repository root: $BasePath" -Encoding UTF8
 
     # Collect the log files and append their content to the build output file
     $logFiles = Get-ChildItem -Path $BuildArtifactFolder -Recurse -Filter "*.log" | Select-Object -ExpandProperty FullName
@@ -1020,7 +1021,7 @@ function New-BuildOutputFile {
     try {
         foreach ($logFile in $logFiles) {
             $sanitizedLines = Get-Content -Path $logFile | ForEach-Object { $_ -replace '^\[OUT\]\s?', '' }
-            Add-Content -Path $buildOutputPath -Value $sanitizedLines
+            Add-Content -Path $buildOutputPath -Value $sanitizedLines -Encoding UTF8
 
             # Print build output to console (aggregated), preserving line formatting
             if ($DisplayInConsole) {
