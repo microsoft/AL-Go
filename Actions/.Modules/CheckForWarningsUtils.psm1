@@ -25,13 +25,42 @@ function Initialize-Directory {
     and the pull request build, which would make an otherwise unchanged warning look new. This function
     replaces any four-part version number (major.minor.build.revision) with a stable placeholder so the
     comparison is not affected by build-to-build version differences.
+    Quoted paths under a known repository root are made repository-relative. Other paths,
+    including paths containing parent-directory traversal, are left unchanged.
 #>
 function Get-NormalizedWarningDescription {
     [CmdletBinding()]
     [OutputType([string])]
     param (
-        [string] $Description
+        [string] $Description,
+        [string] $RepositoryRoot
     )
+
+    if ($RepositoryRoot) {
+        $root = $RepositoryRoot.Replace('\', '/').TrimEnd('/') + '/'
+        $comparison = [StringComparison]::Ordinal
+        if ($root -match '^(?:[A-Za-z]:/|//)') {
+            $comparison = [StringComparison]::OrdinalIgnoreCase
+        }
+        $pathPattern = '"(?<path>[^"\r\n]+)"'
+        # More than two apostrophes cannot distinguish quoted values from apostrophes in paths.
+        if ([regex]::Matches($Description, "'").Count -eq 2) {
+            $pathPattern += "|'(?<path>[^'\r\n]+)'"
+        }
+        $Description = [regex]::Replace($Description, $pathPattern, {
+            param($match)
+            $path = $match.Groups['path'].Value.Replace('\', '/')
+            if (-not $path.StartsWith($root, $comparison) -or $path.Length -eq $root.Length) {
+                return $match.Value
+            }
+            $relativePath = $path.Substring($root.Length)
+            if ($relativePath.Split('/') -contains '..') {
+                return $match.Value
+            }
+            $quote = $match.Value.Substring(0, 1)
+            return $quote + '{repository}/' + $relativePath + $quote
+        })
+    }
 
     return [regex]::Replace($Description, '\d+\.\d+\.\d+\.\d+', '{version}')
 }
@@ -46,7 +75,8 @@ function Get-Warnings {
     [CmdletBinding()]
     [OutputType([PSObject[]])]
     param (
-        [string] $BuildFile
+        [string] $BuildFile,
+        [string] $RepositoryRoot
     )
 
     $warnings = @()
@@ -61,7 +91,7 @@ function Get-Warnings {
     )
 
     if (Test-Path $BuildFile) {
-        Get-Content $BuildFile | ForEach-Object {
+        Get-Content $BuildFile -Encoding UTF8 | ForEach-Object {
             $line = $_
             foreach ($pattern in $warningPatterns) {
                 if ($line -match $pattern) {
@@ -71,7 +101,7 @@ function Get-Warnings {
                         # produced by container compilation (forward slashes) or workspace compilation (backslashes).
                         File = ($Matches[1] -replace '\\', '/')
                         Description = $Matches[5]
-                        NormalizedDescription = (Get-NormalizedWarningDescription -Description $Matches[5])
+                        NormalizedDescription = (Get-NormalizedWarningDescription -Description $Matches[5] -RepositoryRoot $RepositoryRoot)
                         Line = $Matches[2]
                         Col = $Matches[3]
                     }
@@ -98,8 +128,25 @@ function Compare-BuildWarnings {
     )
 
     $startTime = Get-Date
-    $refWarnings =  @(Get-Warnings -BuildFile $referenceBuild)
-    $prWarnings = @(Get-Warnings -BuildFile $prBuild)
+    $roots = @($referenceBuild, $prBuild | ForEach-Object {
+        $header = Get-Content -LiteralPath $_ -TotalCount 1 -Encoding UTF8 -ErrorAction Stop
+        if ($header -cmatch '^AL-Go repository root: (.*)$') {
+            $root = $Matches[1]
+            if ($root -notmatch '^(?:[A-Za-z]:[\\/]|/|\\\\)' -or $root.Replace('\', '/').Split('/') -contains '..') {
+                throw "Invalid repository root metadata in build log '$_'."
+            }
+            $root
+        }
+        else {
+            ''
+        }
+    })
+    if (-not $roots[0] -or -not $roots[1]) {
+        Write-Host "::Warning::Repository root metadata is missing from one or both build logs; comparing warning paths unchanged."
+        $roots = @('', '')
+    }
+    $refWarnings =  @(Get-Warnings -BuildFile $referenceBuild -RepositoryRoot $roots[0])
+    $prWarnings = @(Get-Warnings -BuildFile $prBuild -RepositoryRoot $roots[1])
 
     Write-Host "Found $($refWarnings.Count) warnings in reference build."
     Write-Host "Found $($prWarnings.Count) warnings in PR build."

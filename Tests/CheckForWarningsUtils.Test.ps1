@@ -144,6 +144,28 @@ Describe 'CheckForWarningsUtils.psm1 Tests' {
     }
 
     Context 'Get-NormalizedWarningDescription' {
+        It 'Normalizes only quoted paths inside the known repository: <description>' -TestCases @(
+            @{ description = "File 'D:\a\repo[1]\src\My File.txt'."; expected = "File '{repository}/src/My File.txt'." }
+            @{ description = 'File "D:/a/repo[1]/src/My File.txt".'; expected = 'File "{repository}/src/My File.txt".' }
+            @{ description = "File 'D:\a\repo[1]-other\src\File.txt'."; expected = "File 'D:\a\repo[1]-other\src\File.txt'." }
+            @{ description = "File 'E:\external\src\File.txt'."; expected = "File 'E:\external\src\File.txt'." }
+            @{ description = "File 'D:\a\repo[1]\..\external\File.txt'."; expected = "File 'D:\a\repo[1]\..\external\File.txt'." }
+            @{ description = "File 'd:\A\REPO[1]\src\MyFile.txt'."; expected = "File '{repository}/src/MyFile.txt'." }
+            @{ description = 'File "\\SERVER\SHARE\Repo\src\MyFile.txt".'; repositoryRoot = '\\server\share\repo'; expected = 'File "{repository}/src/MyFile.txt".' }
+            @{ description = "File '/work/Repo/src/MyFile.txt'."; repositoryRoot = '/work/repo'; expected = "File '/work/Repo/src/MyFile.txt'." }
+            @{ description = "File '/work/repo/src/MyFile.txt'."; repositoryRoot = '/work/repo'; expected = "File '{repository}/src/MyFile.txt'." }
+            @{ description = "File 'D:\a\repo[1]\O'Brien\..\..\external\file.txt'."; expected = "File 'D:\a\repo[1]\O'Brien\..\..\external\file.txt'." }
+            @{ description = "File 'D:\a\repo[1]\O'Brien\file.txt'."; expected = "File 'D:\a\repo[1]\O'Brien\file.txt'." }
+            @{ description = 'File "D:\a\repo[1]\O''Brien\file.txt".'; expected = 'File "{repository}/O''Brien/file.txt".' }
+            @{ description = 'File "D:\a\repo[1]\O''Brien\..\..\external\file.txt".'; expected = 'File "D:\a\repo[1]\O''Brien\..\..\external\file.txt".' }
+        ) {
+            param($description, $expected, $repositoryRoot = 'D:\a\repo[1]')
+            InModuleScope CheckForWarningsUtils -Parameters @{ description = $description; expected = $expected; repositoryRoot = $repositoryRoot } {
+                param($description, $expected, $repositoryRoot)
+                Get-NormalizedWarningDescription -Description $description -RepositoryRoot $repositoryRoot | Should -BeExactly $expected
+            }
+        }
+
         It 'Replaces a four-part version number with a placeholder' {
             InModuleScope CheckForWarningsUtils {
                 Get-NormalizedWarningDescription -Description "references 'App (1.2.3.4)'" | Should -Be "references 'App ({version})'"
@@ -171,6 +193,76 @@ Describe 'CheckForWarningsUtils.psm1 Tests' {
         It 'Returns an empty string for empty input' {
             InModuleScope CheckForWarningsUtils {
                 Get-NormalizedWarningDescription -Description '' | Should -Be ''
+            }
+        }
+    }
+
+    Context 'Workspace checkout paths' {
+        It 'Uses each build log repository root without guessing from app paths: <change>' -TestCases @(
+            @{ change = 'checkout root only'; shouldThrow = $false }
+            @{ change = 'Unix checkout'; shouldThrow = $false }
+            @{ change = 'new warning'; shouldThrow = $true }
+            @{ change = 'different relative path'; shouldThrow = $true }
+            @{ change = 'different code'; shouldThrow = $true }
+            @{ change = 'different message'; shouldThrow = $true }
+            @{ change = 'missing baseline context'; shouldThrow = $true }
+            @{ change = 'missing current context'; shouldThrow = $true }
+            @{ change = 'moved app'; shouldThrow = $true }
+            @{ change = 'historical moved app'; shouldThrow = $true }
+        ) {
+            param($change, $shouldThrow)
+            InModuleScope CheckForWarningsUtils -Parameters @{ change = $change; shouldThrow = $shouldThrow } {
+                param($change, $shouldThrow)
+                $reference = Join-Path $TestDrive 'reference.txt'
+                $pr = Join-Path $TestDrive 'pr.txt'
+                $referenceRoot = 'D:\a\BCApps\BCApps'
+                $prRoot = 'C:\vss-agent\2.338.2\_work\BCApps\BCApps'
+                $referenceLines = @(
+                    "Path: $referenceRoot\src\Apps\W1\APIV1\test"
+                    "src\TODO - Tests.txt(1,1): warning AL1025: The file at location '$referenceRoot\src\Apps\W1\APIV1\test\src\TODO - Tests.txt' does not match any definition."
+                    "Path: $referenceRoot\src\Apps\W1\Intrastat\app"
+                    "AppResources\DataExchDefMap.xml(1,1): warning AL1025: The file at location '$referenceRoot\src\Apps\W1\Intrastat\app\AppResources\DataExchDefMap.xml' does not match any definition."
+                )
+                $prLines = @($referenceLines | ForEach-Object { $_.Replace($referenceRoot, $prRoot) })
+                switch ($change) {
+                    'Unix checkout' {
+                        $prLines = @($prLines | ForEach-Object { $_.Replace($prRoot, '/home/runner/work/BCApps/BCApps').Replace('\', '/') })
+                        $prRoot = '/home/runner/work/BCApps/BCApps'
+                    }
+                    'new warning' { $prLines += 'src\New.al(3,4): warning AA0001: A new diagnostic.' }
+                    'different relative path' { $prLines[1] = $prLines[1].Replace("\src\TODO - Tests.txt'", "\other\TODO - Tests.txt'") }
+                    'different code' { $prLines[1] = $prLines[1].Replace('AL1025', 'AL1026') }
+                    'different message' { $prLines[1] = $prLines[1].Replace('any definition', 'another definition') }
+                    { $_ -in 'moved app', 'historical moved app' } {
+                        $referenceLines = @($referenceLines | ForEach-Object { $_.Replace('\src\Apps\', '\old\src\Apps\') })
+                    }
+                }
+                $originalDescription = ($prLines[1] -split ': warning AL1025: ', 2)[1]
+                if ($change -notin 'missing baseline context', 'historical moved app') {
+                    $referenceLines = @("AL-Go repository root: $referenceRoot") + $referenceLines
+                }
+                if ($change -ne 'missing current context') {
+                    $prLines = @("AL-Go repository root: $prRoot") + $prLines
+                }
+                Set-Content -Path $reference -Value $referenceLines -Encoding UTF8
+                Set-Content -Path $pr -Value $prLines -Encoding UTF8
+                if ($shouldThrow) {
+                    { Compare-BuildWarnings -referenceBuild $reference -prBuild $pr } | Should -Throw '*New warnings were introduced*'
+                }
+                else {
+                    { Compare-BuildWarnings -referenceBuild $reference -prBuild $pr } | Should -Not -Throw
+                    $warnings = @(Get-Warnings -BuildFile $pr -RepositoryRoot $prRoot)
+                    $warnings[0].Description | Should -Be $originalDescription
+                    $warnings[0].NormalizedDescription | Should -Be "The file at location '{repository}/src/Apps/W1/APIV1/test/src/TODO - Tests.txt' does not match any definition."
+                }
+            }
+        }
+
+        It 'Rejects invalid repository root metadata rather than ignoring it' {
+            InModuleScope CheckForWarningsUtils {
+                $file = Join-Path $TestDrive 'invalid-root.txt'
+                Set-Content -Path $file -Value 'AL-Go repository root: relative/path' -Encoding UTF8
+                { Compare-BuildWarnings -referenceBuild $file -prBuild $file } | Should -Throw '*Invalid repository root metadata*'
             }
         }
     }

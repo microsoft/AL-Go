@@ -701,11 +701,12 @@ Write-Host "Post-compile: $($appFiles.Count) apps"
 
             Mock Convert-AlcOutputToAzureDevOps { } -ModuleName CompileFromWorkspace
 
-            $result = New-BuildOutputFile -BuildArtifactFolder $buildArtifactFolder -BuildOutputPath $outputPath
+            $result = New-BuildOutputFile -BuildArtifactFolder $buildArtifactFolder -BuildOutputPath $outputPath -BasePath $TestDrive
 
             $result | Should -Be $outputPath
             Test-Path $outputPath | Should -Be $true
             $content = Get-Content $outputPath
+            $content[0] | Should -Be "AL-Go repository root: $TestDrive"
             $content | Should -Contain 'warning AL0001: Some warning'
         }
 
