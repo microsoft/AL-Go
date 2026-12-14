@@ -104,6 +104,7 @@ When reviewing PRs, verify:
 - [ ] File encoding is explicitly specified
 - [ ] Unit tests are added or updated
 - [ ] RELEASENOTES.md is updated for user-facing changes
+- [ ] Links in `RELEASENOTES.md` to other resources use absolute URLs, including issue and PR links; fragment-only links are allowed. AL-Go secret and settings documentation links use `https://aka.ms/algosecrets` and `https://aka.ms/algosettings`, respectively.
 - [ ] No deprecated settings are introduced
 - [ ] YAML workflows declare minimal permissions
 - [ ] Cross-platform compatibility is maintained
