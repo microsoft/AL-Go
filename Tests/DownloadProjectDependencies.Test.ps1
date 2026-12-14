@@ -202,16 +202,21 @@ Describe "Merge-queue baseline caller selection" {
         Should -Invoke Test-MergeQueueBaselineArtifacts -ModuleName DownloadProjectDependencies -Times 0 -Exactly
     }
 
-    It 'rejects a head-only, stale or unrelated merge checkout: <case>' -TestCases @(
-        @{ case = 'head-only' }, @{ case = 'stale' }, @{ case = 'unrelated' }
+    It 'rejects an invalid, stale or unrelated merge checkout: <case>' -TestCases @(
+        @{ case = 'no-parents' }, @{ case = 'head-only' }, @{ case = 'multiple-parents' }, @{ case = 'stale' }, @{ case = 'unrelated' }
     ) {
         param($case)
         if ($case -eq 'stale') { $env:GITHUB_SHA = 'another-merge' }
         if ($case -eq 'unrelated') { '{"pull_request":{"head":{"sha":"another-head"}}}' | Set-Content $env:GITHUB_EVENT_PATH -Encoding UTF8 }
-        if ($case -eq 'head-only') {
+        if ($case -in @('no-parents', 'head-only', 'multiple-parents')) {
+            $script:checkoutParents = switch ($case) {
+                'no-parents' { 'tree tree-sha' }
+                'head-only' { 'parent target-parent' }
+                'multiple-parents' { @('parent target-parent', 'parent pr-head', 'parent another-head') }
+            }
             Mock RunAndCheck -ModuleName DownloadProjectDependencies {
                 if ($args -contains 'rev-parse') { return 'merge' }
-                'parent target-parent'
+                $script:checkoutParents
             }
         }
         . $selectBaseline

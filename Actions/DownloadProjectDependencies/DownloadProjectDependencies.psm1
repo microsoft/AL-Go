@@ -39,13 +39,21 @@ function Get-MergeQueueBaseline {
     $ghEvent = Get-Content $env:GITHUB_EVENT_PATH -Encoding UTF8 | ConvertFrom-Json | ConvertTo-HashTable -recurse
     $mergeSHA = RunAndCheck git -C $baseFolder rev-parse HEAD
     # cat-file retains parent identities even in actions/checkout's shallow checkout.
-    $parents = @(RunAndCheck git -C $baseFolder cat-file -p HEAD | Where-Object { $_ -match '^parent ' } | ForEach-Object { $_.Substring(7) })
-    if ($mergeSHA -ne $env:GITHUB_SHA -or $parents.Count -ne 2 -or $parents[1] -ne $ghEvent.pull_request.head.sha) {
+    $parents = @(RunAndCheck git -C $baseFolder cat-file -p HEAD |
+        Where-Object { $_ -match '^parent ' } |
+        ForEach-Object { $_.Substring(7) })
+    $targetCommitSHA = $null
+    $prHeadSHA = $null
+    if ($parents.Count -eq 2) {
+        $targetCommitSHA = $parents[0]
+        $prHeadSHA = $parents[1]
+    }
+    if ($mergeSHA -ne $env:GITHUB_SHA -or $parents.Count -ne 2 -or $prHeadSHA -ne $ghEvent.pull_request.head.sha) {
         OutputNotice "Checkout is not the event's PR test merge; keeping CI/CD baseline."
         return
     }
 
-    $candidate = FindSuccessfulMergeQueueRun -token $token -headSHA $parents[0] -retention $settings.incrementalBuilds.retentionDays
+    $candidate = FindSuccessfulMergeQueueRun -token $token -headSHA $targetCommitSHA -retention $settings.incrementalBuilds.retentionDays
     if (!$candidate) { return }
     if (!(Test-MergeQueueBaselineArtifacts -candidate $candidate -token $token -baseFolder $baseFolder -project $project -buildMode $buildMode -projectDependencies $projectDependencies -settings $settings)) {
         OutputNotice "Merge-group run $($candidate.id) has ineligible artifacts; keeping CI/CD baseline."
