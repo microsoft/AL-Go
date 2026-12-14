@@ -1,6 +1,6 @@
 ### Merge-queue baselines for PR validation (preview)
 
-The optional `incrementalBuilds.useMergeQueueBaseline` setting (default `false`) lets PR app-level incremental builds reuse successful merge-queue artifacts on the exact parent of the tested merge, with per-project/build-mode fallback to CI/CD. Maintainers are responsible for compatible queue/PR compilation inputs, including historical queue artifacts; AL-Go does not fingerprint settings. Actual package versions are checked and validated downloads are reused within the job. CI/CD and shipping artifacts remain unchanged. See [eligibility and preview limitations](Scenarios/settings.md#merge-queue-baselines-preview).
+Added an opt-in option for incremental PR builds to reuse compatible merge-queue build artifacts as their baseline.
 
 ### AL-Go settings schema
 
