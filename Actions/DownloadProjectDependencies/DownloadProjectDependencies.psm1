@@ -3,15 +3,18 @@ Import-Module -Name (Join-Path $PSScriptRoot '../Github-Helper.psm1')
 
 <#
 .SYNOPSIS
-    Selects an opt-in merge-queue baseline for one PR build dimension.
+    Tests whether a candidate merge-queue run has usable artifacts for a PR build dimension.
 .DESCRIPTION
-    Keeps the CI/CD baseline unless the checkout is the event's PR test merge and
-    its first parent has a successful merge-group build with usable artifacts for
-    this project and its dependencies. Package versions must not exceed this PR's
-    versions, including when rerunning an older PR run.
+    Checks artifact coverage and actual package identities/versions for this project
+    and its dependencies. Discovery and baseline selection belong to the caller.
+.OUTPUTS
+    Boolean eligibility. Unexpected API, download and package inspection errors propagate.
 #>
-function Get-MergeQueueBaseline {
+function Test-MergeQueueBaselineArtifacts {
+    [OutputType([bool])]
     param(
+        [Parameter(Mandatory = $true)]
+        [hashtable] $candidate,
         [string] $token,
         [string] $baseFolder,
         [string] $project,
@@ -19,23 +22,6 @@ function Get-MergeQueueBaseline {
         [hashtable] $projectDependencies,
         [hashtable] $settings
     )
-
-    if ($env:GITHUB_EVENT_NAME -ne 'pull_request' -or
-        !$settings.incrementalBuilds['useMergeQueueBaseline'] -or
-        !$settings.incrementalBuilds.onPull_Request -or $settings.incrementalBuilds.mode -ne 'modifiedApps') {
-        return
-    }
-
-    $ghEvent = Get-Content $env:GITHUB_EVENT_PATH -Encoding UTF8 | ConvertFrom-Json | ConvertTo-HashTable -recurse
-    $mergeSHA = RunAndCheck git -C $baseFolder rev-parse HEAD
-    # cat-file retains parent identities even in actions/checkout's shallow checkout.
-    $parents = @(RunAndCheck git -C $baseFolder cat-file -p HEAD | Where-Object { $_ -match '^parent ' } | ForEach-Object { $_.Substring(7) })
-    if ($mergeSHA -ne $env:GITHUB_SHA -or $parents.Count -ne 2 -or $parents[1] -ne $ghEvent.pull_request.head.sha) {
-        OutputNotice "Checkout is not the event's PR test merge; keeping CI/CD baseline."
-        return
-    }
-    $run = FindSuccessfulMergeQueueRun -token $token -headSHA $parents[0] -retention $settings.incrementalBuilds.retentionDays
-    if (!$run) { return }
 
     $projects = @($project)
     if ($projectDependencies.ContainsKey($project)) {
@@ -72,10 +58,10 @@ function Get-MergeQueueBaseline {
             if ($baselineProject -eq $project) { $masks = @('BuildOutput') + $masks }
             if ($projectSettings.generateDependencyArtifact) { $masks += 'Dependencies' }
             foreach ($mask in $masks) {
-                $artifacts = @(GetArtifactsFromWorkflowRun -workflowRun $run.id -token $token -api_url $env:GITHUB_API_URL -repository $env:GITHUB_REPOSITORY -mask "$prefix$mask" -projects $projectName)
+                $artifacts = @(GetArtifactsFromWorkflowRun -workflowRun $candidate.id -token $token -api_url $env:GITHUB_API_URL -repository $env:GITHUB_REPOSITORY -mask "$prefix$mask" -projects $projectName)
                 if ($artifacts.Count -ne 1) {
-                    OutputNotice "Merge-group run $($run.id) has no unique usable $prefix$mask artifact for $projectName; keeping CI/CD baseline."
-                    return
+                    OutputNotice "Merge-group run $($candidate.id) has no unique usable $prefix$mask artifact for $projectName."
+                    return $false
                 }
                 if ($mask -notin @('Apps', 'TestApps')) { continue }
                 $folder = DownloadArtifact -token $token -path $tempFolder -artifact $artifacts[0] -unpack
@@ -96,8 +82,8 @@ function Get-MergeQueueBaseline {
                     $sourceVersion = [version]$appJson.version
                     $targetVersion = [version]"$($sourceVersion.Major).$($sourceVersion.Minor).$($projectSettings.appBuild).$($projectSettings.appRevision)"
                     if (!$manifests.ContainsKey($appJson.id) -or $manifests[$appJson.id] -gt $targetVersion) {
-                        OutputNotice "Merge-group run $($run.id) has a missing or newer package for $appFolder; keeping CI/CD baseline."
-                        return
+                        OutputNotice "Merge-group run $($candidate.id) has a missing or newer package for $appFolder."
+                        return $false
                     }
                 }
             }
@@ -106,8 +92,7 @@ function Get-MergeQueueBaseline {
     finally {
         Remove-Item -LiteralPath $tempFolder -Recurse -Force
     }
-    OutputNotice "Using merge-group run $($run.id) at $($run.head_sha) as the PR app baseline for $project ($buildMode)."
-    return @{ runId = "$($run.id)"; sha = $run.head_sha; mergeSHA = $mergeSHA }
+    return $true
 }
 
 <#
@@ -568,4 +553,4 @@ function Write-DependencyFileWarnings {
     }
 }
 
-Export-ModuleMember -Function Get-AppFilesFromUrl, Get-AppFilesFromLocalPath, Get-DependenciesFromInstallApps, Get-DependencyArtifactPattern, Resolve-DependencyFiles, Write-DependencyFileWarnings, Get-MergeQueueBaseline
+Export-ModuleMember -Function Get-AppFilesFromUrl, Get-AppFilesFromLocalPath, Get-DependenciesFromInstallApps, Get-DependencyArtifactPattern, Resolve-DependencyFiles, Write-DependencyFileWarnings, Test-MergeQueueBaselineArtifacts
