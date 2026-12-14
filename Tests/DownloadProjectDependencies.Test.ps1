@@ -85,19 +85,14 @@ Describe "Merge-queue baseline artifact eligibility" {
         Should -Invoke DownloadArtifact -ModuleName DownloadProjectDependencies -Times 0 -Exactly
     }
 
-    It 'checks all expected app IDs before rejecting newer package versions' {
-        $queueParameters.projectDependencies = @{ P = @('Dependency') }
-        Mock ReadSettings -ModuleName DownloadProjectDependencies { $script:queueSettings + @{ buildModes = @('Default'); runNumberOffset = 0 } }
-        New-Item (Join-Path $TestDrive 'Dependency\App') -ItemType Directory -Force | Out-Null
-        '{"id":"missing-id","version":"1.0.0.0"}' | Set-Content (Join-Path $TestDrive 'Dependency\App\app.json') -Encoding UTF8
+    It 'skips absent app IDs but still rejects a newer package that is present' {
+        New-Item (Join-Path $TestDrive 'P\NewApp') -ItemType Directory -Force | Out-Null
+        '{"id":"missing-id","version":"1.0.0.0"}' | Set-Content (Join-Path $TestDrive 'P\NewApp\app.json') -Encoding UTF8
+        $queueSettings.appFolders = @('NewApp', 'App')
         Mock Get-AlAppManifest -ModuleName DownloadProjectDependencies { @{ id = 'app-id'; version = '1.0.2147483647.21' } }
-        Mock OutputNotice -ModuleName DownloadProjectDependencies {}
-
         Test-MergeQueueBaselineArtifacts @queueParameters | Should -BeFalse
-
-        Should -Invoke DownloadArtifact -ModuleName DownloadProjectDependencies -Times 2 -Exactly
-        Should -Invoke OutputNotice -ModuleName DownloadProjectDependencies -Times 1 -Exactly -ParameterFilter { $message -like '*missing package*' }
-        Should -Invoke OutputNotice -ModuleName DownloadProjectDependencies -Times 0 -Exactly -ParameterFilter { $message -like '*newer package*' }
+        $queueSettings.appRevision = 22
+        Test-MergeQueueBaselineArtifacts @queueParameters | Should -BeTrue
     }
 
     It 'validates dependency packages using their supported build mode and version settings' {
@@ -153,9 +148,9 @@ Describe "Merge-queue baseline artifact eligibility" {
         Test-MergeQueueBaselineArtifacts @queueParameters | Should -BeTrue
     }
 
-    It 'rejects missing packages and propagates unexpected download failures' {
+    It 'allows absent app IDs and propagates unexpected download failures' {
         Mock Get-AlAppManifest -ModuleName DownloadProjectDependencies { @{ id = 'other-id'; version = '1.0.2147483647.19' } }
-        Test-MergeQueueBaselineArtifacts @queueParameters | Should -BeFalse
+        Test-MergeQueueBaselineArtifacts @queueParameters | Should -BeTrue
         Mock DownloadArtifact -ModuleName DownloadProjectDependencies { throw 'Download failed' }
         { Test-MergeQueueBaselineArtifacts @queueParameters } | Should -Throw 'Download failed'
     }

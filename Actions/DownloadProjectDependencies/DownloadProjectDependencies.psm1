@@ -5,8 +5,9 @@ Import-Module -Name (Join-Path $PSScriptRoot '../Github-Helper.psm1')
 .SYNOPSIS
     Tests whether a candidate merge-queue run has usable artifacts for a PR build dimension.
 .DESCRIPTION
-    Checks artifact coverage and actual package identities/versions for this project
-    and its dependencies. Discovery and baseline selection belong to the caller.
+    Checks artifact coverage and versions of available packages for this project
+    and its dependencies. Missing apps are left to the existing build logic.
+    Discovery and baseline selection belong to the caller.
 .PARAMETER candidate
     Run hashtable returned by FindSuccessfulMergeQueueRun; its id identifies the artifacts to check.
 .PARAMETER token
@@ -93,8 +94,7 @@ function Test-MergeQueueBaselineArtifacts {
             }
         }
 
-        # 2. Inspect packages and require every expected app ID before comparing any PR target versions.
-        $versionChecks = @()
+        # 2. Reject available packages newer than this PR; missing apps follow the normal compile path.
         foreach ($check in $packageChecks) {
             $folder = DownloadArtifact -token $token -path $tempFolder -artifact $check.artifact -unpack
             if (!$alToolPath) {
@@ -112,26 +112,14 @@ function Test-MergeQueueBaselineArtifacts {
                 $appJsonPath = Join-Path $check.projectPath (Join-Path $appFolder 'app.json')
                 $appJson = Get-Content $appJsonPath -Encoding UTF8 | ConvertFrom-Json | ConvertTo-HashTable -recurse
                 if (!$manifests.ContainsKey($appJson.id)) {
-                    OutputNotice "Merge-group run $($candidate.id) has a missing package for $appFolder."
+                    continue
+                }
+                $sourceVersion = [version]$appJson.version
+                $targetVersion = [version]"$($sourceVersion.Major).$($sourceVersion.Minor).$($check.appBuild).$($check.appRevision)"
+                if ($manifests[$appJson.id] -gt $targetVersion) {
+                    OutputNotice "Merge-group run $($candidate.id) has a newer package for $appFolder."
                     return $false
                 }
-                $versionChecks += @{
-                    appFolder = $appFolder
-                    packageVersion = $manifests[$appJson.id]
-                    sourceVersion = $appJson.version
-                    appBuild = $check.appBuild
-                    appRevision = $check.appRevision
-                }
-            }
-        }
-
-        # 3. Reject packages newer than this PR's computed versions, including older PR reruns.
-        foreach ($check in $versionChecks) {
-            $sourceVersion = [version]$check.sourceVersion
-            $targetVersion = [version]"$($sourceVersion.Major).$($sourceVersion.Minor).$($check.appBuild).$($check.appRevision)"
-            if ($check.packageVersion -gt $targetVersion) {
-                OutputNotice "Merge-group run $($candidate.id) has a newer package for $($check.appFolder)."
-                return $false
             }
         }
     }

@@ -1387,6 +1387,61 @@ Describe "Get-UnmodifiedAppsFromBaselineWorkflowRun" {
         Mock Write-Host { $null = $script:capturedOutput.Add($Object) } -ModuleName 'DetermineProjectsToBuild'
     }
 
+    It 'keeps a queue baseline with a missing app and reuses only the existing app by its actual package filename' {
+        Import-Module (Join-Path $PSScriptRoot '../Actions/DownloadProjectDependencies/DownloadProjectDependencies.psm1') -DisableNameChecking
+        Import-Module (Join-Path $PSScriptRoot '../Actions/.Modules/AlToolHelper.psm1') -DisableNameChecking
+        Import-Module (Join-Path $PSScriptRoot '../Actions/.Modules/CompileFromWorkspace.psm1') -DisableNameChecking
+        $repoSettings = @{ projects = @(); fullBuildPatterns = @(); powerPlatformSolutionFolder = ''; useProjectDependencies = $false }
+        New-Item "$baseFolder/.github/AL-Go-Settings.json" -ItemType File -Force -Value ($repoSettings | ConvertTo-Json) | Out-Null
+        New-Item "$baseFolder/.AL-Go/settings.json" -ItemType File -Force -Value '{"appFolders":["Existing","Missing"],"testFolders":[]}' | Out-Null
+        $existingId = [guid]::NewGuid().ToString()
+        foreach ($name in @('Existing', 'Missing')) {
+            $app = @{ id = [guid]::NewGuid().ToString(); publisher = 'Test'; name = $name; version = '1.0.0.0'; dependencies = @() }
+            if ($name -eq 'Existing') { $app.id = $existingId }
+            New-Item "$baseFolder/$name/app.json" -ItemType File -Force -Value ($app | ConvertTo-Json) | Out-Null
+        }
+        $env:Settings = $repoSettings | ConvertTo-Json -Compress
+        $packageName = 'Test_Existing_1.0.2147483647.19.app'
+        $package = Join-Path $baseFolder $packageName
+        Set-Content $package 'package fixture' -Encoding UTF8
+        $archive = Join-Path $baseFolder 'baseline.zip'
+        Compress-Archive -LiteralPath $package -DestinationPath $archive
+        $settings = @{ appFolders = @('Existing', 'Missing'); testFolders = @(); bcptTestFolders = @(); doNotBuildTests = $false; generateDependencyArtifact = $false; appBuild = [int32]::MaxValue; appRevision = 20 }
+        Mock GetArtifactsFromWorkflowRun -ModuleName DownloadProjectDependencies { @{ id = 42; name = $mask } }
+        Mock GetArtifactsFromWorkflowRun -ModuleName DetermineProjectsToBuild { @{ id = 42; name = $mask } }
+        Mock GetAlToolPath -ModuleName DownloadProjectDependencies { 'altool' }
+        Mock Get-AlAppManifest -ModuleName DownloadProjectDependencies { @{ id = $existingId; version = '1.0.2147483647.19' } }
+        Mock DownloadArtifact -ModuleName DownloadProjectDependencies {
+            $folder = Join-Path $path 'Apps'
+            Expand-Archive -LiteralPath $archive -DestinationPath $folder
+            $folder
+        }
+        Mock DownloadArtifact -ModuleName DetermineProjectsToBuild {
+            $zip = Join-Path $path 'Apps.zip'
+            Copy-Item -LiteralPath $archive -Destination $zip
+            $zip
+        }
+        Test-MergeQueueBaselineArtifacts -candidate @{ id = 42 } -token 'dummy' -baseFolder $baseFolder -project '.' -buildMode 'Default' -projectDependencies @{} -settings $settings | Should -BeTrue
+
+        $projectFolder = $baseFolder
+        $buildArtifactFolder = Join-Path $baseFolder '.buildartifacts'
+        Get-UnmodifiedAppsFromBaselineWorkflowRun -token 'dummy' -settings $settings -baseFolder $baseFolder -project '' -baselineWorkflowRunId '42' -modifiedFiles @((Join-Path 'Missing' 'Codeunit.al')) -buildArtifactFolder $buildArtifactFolder -buildMode 'Default' -projectPath $projectFolder
+        $downloadedAppNames = @(Get-ChildItem (Join-Path $buildArtifactFolder 'Apps') -Filter '*.app' | ForEach-Object Name)
+        $downloadedAppNames | Should -Be @($packageName)
+
+        # Execute the workspace compiler's actual folder-selection statement.
+        $compileAst = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot '../Actions/CompileApps/Compile.ps1'), [ref]$null, [ref]$null)
+        $filter = $compileAst.Find({
+            param($node)
+            $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and
+            $node.Left.Extent.Text -eq '$appFoldersToBuild' -and $node.Extent.Text.Contains('Test-BaselineAppDownloaded')
+        }, $true)
+        . ([scriptblock]::Create($filter.Extent.Text))
+        @($appFoldersToBuild) | Should -HaveCount 1
+        [IO.Path]::GetFullPath((Join-Path $projectFolder $appFoldersToBuild[0])) | Should -Be (Join-Path $projectFolder 'Missing')
+        Should -Invoke GetArtifactsFromWorkflowRun -ModuleName DetermineProjectsToBuild -Times 1 -Exactly -ParameterFilter { $workflowRun -eq '42' }
+    }
+
     It 'identifies unmodified apps when appFolders reference paths above the project via ../' {
         $project = 'build/projects/MyProject'
         $projectPath = Join-Path $baseFolder $project
