@@ -7,6 +7,23 @@ Import-Module -Name (Join-Path $PSScriptRoot '../Github-Helper.psm1')
 .DESCRIPTION
     Checks artifact coverage and actual package identities/versions for this project
     and its dependencies. Discovery and baseline selection belong to the caller.
+.PARAMETER candidate
+    Run hashtable returned by FindSuccessfulMergeQueueRun; its id identifies the artifacts to check.
+.PARAMETER token
+    GitHub access token used to list and download workflow artifacts.
+.PARAMETER baseFolder
+    Local repository root containing project settings and app source folders.
+.PARAMETER project
+    Repository-relative project path; '.' or an empty string denotes the root project.
+.PARAMETER buildMode
+    Current build mode, normally 'Default'. Other modes prefix artifact names;
+    dependency projects without that mode use their Default artifacts.
+.PARAMETER projectDependencies
+    Map of project paths to their direct and transitive dependency project paths.
+    An absent entry means the current project has no dependency projects.
+.PARAMETER settings
+    Resolved current-project/build-mode settings, including app/test folder selection,
+    doNotBuildTests, generateDependencyArtifact, and the PR's appBuild/appRevision.
 .OUTPUTS
     Boolean eligibility. Unexpected API, download and package inspection errors propagate.
 #>

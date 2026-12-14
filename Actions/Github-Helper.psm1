@@ -1088,6 +1088,16 @@ function FindLatestSuccessfulCICDRun {
 .DESCRIPTION
     Only completed, successful merge_group runs in this repository within the retention
     window are eligible. Ordinary pull-request runs are never baseline candidates.
+.PARAMETER token
+    GitHub access token used to read workflow runs.
+.PARAMETER headSHA
+    Required exact candidate commit SHA: the verified PR test merge's first parent.
+.PARAMETER retention
+    Maximum candidate age in days, measured from run creation against the current UTC time.
+.PARAMETER repository
+    Repository in owner/name form. Defaults to GITHUB_REPOSITORY and must contain GITHUB_RUN_ID.
+.PARAMETER api_url
+    GitHub REST API base URL. Defaults to GITHUB_API_URL.
 #>
 function FindSuccessfulMergeQueueRun {
     param(
