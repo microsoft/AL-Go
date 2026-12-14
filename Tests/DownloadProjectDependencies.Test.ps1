@@ -161,7 +161,7 @@ Describe "Merge-queue baseline caller selection" {
         $baseline = (Get-Content $env:GITHUB_ENV -Encoding UTF8).Substring('_ALGoMergeQueueBaseline='.Length) | ConvertFrom-Json
         $baseline.runId | Should -Be '42'
         $baseline.sha | Should -Be 'target-parent'
-        $baseline.mergeSHA | Should -Be 'merge'
+        @($baseline.PSObject.Properties.Name) | Should -HaveCount 2
         Should -Invoke FindSuccessfulMergeQueueRun -ModuleName DownloadProjectDependencies -Times 1 -Exactly -ParameterFilter { $headSHA -eq 'target-parent' -and $retention -eq 7 }
         Should -Invoke Test-MergeQueueBaselineArtifacts -ModuleName DownloadProjectDependencies -Times 1 -Exactly -ParameterFilter {
             $candidate.id -eq 42 -and $project -eq 'P' -and $buildMode -eq 'Default' -and $projectDependencies.P -contains 'Dependency'
@@ -215,13 +215,12 @@ Describe "Merge-queue baseline caller selection" {
         Should -Invoke FindSuccessfulMergeQueueRun -ModuleName DownloadProjectDependencies -Times 0 -Exactly
     }
 
-    It 'uses the event base and merge SHAs without consulting a newer local target branch' {
+    It 'uses the event base SHA without consulting a newer local target branch' {
         Mock RunAndCheck -ModuleName DownloadProjectDependencies { 'newer-main-sha' }
         . $selectBaseline
         $baselineWorkflowRunID | Should -Be '42'
         $baseline = (Get-Content $env:GITHUB_ENV -Encoding UTF8).Substring('_ALGoMergeQueueBaseline='.Length) | ConvertFrom-Json
         $baseline.sha | Should -Be 'target-parent'
-        $baseline.mergeSHA | Should -Be 'merge'
         Should -Invoke FindSuccessfulMergeQueueRun -ModuleName DownloadProjectDependencies -Times 1 -Exactly -ParameterFilter { $headSHA -eq 'target-parent' }
         Should -Invoke RunAndCheck -ModuleName DownloadProjectDependencies -Times 0 -Exactly
     }
@@ -241,9 +240,31 @@ Describe "Merge-queue baseline caller selection" {
         $selected = Get-MergeQueueBaseline -token $token -baseFolder $baseFolder -project $project -buildMode $buildMode -projectDependencies $projectDependencies -settings $queueSettings
         $selected.runId | Should -Be '42'
         $selected.sha | Should -Be 'target-parent'
-        $selected.mergeSHA | Should -Be 'merge'
+        $selected.Keys | Should -HaveCount 2
         $baselineWorkflowRunID | Should -Be '123'
         Test-Path $env:GITHUB_ENV | Should -BeFalse
+    }
+
+    It 'uses GITHUB_SHA only for the selected queue baseline in <scriptPath>' -TestCases @(
+        @{ scriptPath = '../Actions/CompileApps/Compile.ps1' },
+        @{ scriptPath = '../Actions/RunPipeline/RunPipeline.ps1' }
+    ) {
+        param($scriptPath)
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot $scriptPath), [ref]$null, [ref]$null)
+        $override = $ast.Find({
+            param($node)
+            $node -is [System.Management.Automation.Language.IfStatementAst] -and
+            $node.Extent.Text.StartsWith('if ($mergeQueueBaseline)')
+        }, $true)
+        $override | Should -Not -BeNullOrEmpty
+        $mergeQueueBaseline = @{ runId = '42'; sha = 'event-base' }
+        $diffParameters = @{ baselineSHA = 'event-base' }
+        . ([scriptblock]::Create($override.Extent.Text))
+        $diffParameters.headSHA | Should -Be $env:GITHUB_SHA
+        $mergeQueueBaseline = $null
+        $diffParameters = @{ baselineSHA = 'cicd-base' }
+        . ([scriptblock]::Create($override.Extent.Text))
+        $diffParameters.ContainsKey('headSHA') | Should -BeFalse
     }
 }
 

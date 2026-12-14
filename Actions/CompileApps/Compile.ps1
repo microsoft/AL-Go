@@ -165,7 +165,7 @@ try {
     if ($baselineWorkflowSHA -and $baselineWorkflowRunId -ne '0' -and $settings.incrementalBuilds.mode -eq 'modifiedApps') {
         try {
             $diffParameters = @{ baselineSHA = $baselineWorkflowSHA }
-            if ($mergeQueueBaseline) { $diffParameters.headSHA = $mergeQueueBaseline.mergeSHA }
+            if ($mergeQueueBaseline) { $diffParameters.headSHA = $env:GITHUB_SHA }
             $modifiedFiles = @(Get-ModifiedFiles @diffParameters)
             OutputMessageAndArray -message "Modified files" -arrayOfStrings $modifiedFiles
             $buildAll = Get-BuildAllApps -baseFolder $baseFolder -project $project -modifiedFiles $modifiedFiles

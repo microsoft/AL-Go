@@ -17,7 +17,7 @@ Import-Module -Name (Join-Path $PSScriptRoot '../Github-Helper.psm1')
 .PARAMETER settings
     Resolved current-project/build-mode settings, including incrementalBuilds controls.
 .OUTPUTS
-    A runId/sha/mergeSHA hashtable, or nothing when ineligible. Errors propagate.
+    A runId/sha hashtable, or nothing when ineligible. Errors propagate.
     The caller applies the selection and exports it to subsequent steps.
 #>
 function Get-MergeQueueBaseline {
@@ -41,8 +41,7 @@ function Get-MergeQueueBaseline {
         $ghEvent['pull_request']['base']['sha']
     }
     # The built-in PR workflow checks out the immutable GITHUB_SHA supplied with the event.
-    $mergeSHA = $env:GITHUB_SHA
-    if ([string]::IsNullOrWhiteSpace($targetCommitSHA) -or [string]::IsNullOrWhiteSpace($mergeSHA)) {
+    if ([string]::IsNullOrWhiteSpace($targetCommitSHA) -or [string]::IsNullOrWhiteSpace($env:GITHUB_SHA)) {
         OutputNotice "PR event base SHA or GITHUB_SHA is missing; keeping CI/CD baseline."
         return
     }
@@ -54,7 +53,7 @@ function Get-MergeQueueBaseline {
         return
     }
     OutputNotice "Using merge-group run $($candidate.id) at $($candidate.head_sha) as the PR app baseline for $project ($buildMode)."
-    return @{ runId = "$($candidate.id)"; sha = $candidate.head_sha; mergeSHA = $mergeSHA }
+    return @{ runId = "$($candidate.id)"; sha = $candidate.head_sha }
 }
 
 <#
