@@ -268,7 +268,7 @@ Describe 'CheckForWarningsUtils.psm1 Tests' {
     }
 
     Context 'Test-ForNewWarnings guards' {
-        It 'compares the selected queue reference and never silently skips it if the artifact disappears' {
+        It 'compares the selected queue reference and skips missing artifacts just like a CI/CD baseline' {
             $savedEnvironment = @{}
             foreach ($name in @('GITHUB_BASE_REF', 'GITHUB_EVENT_NAME', '_ALGoMergeQueueBaseline', 'RUNNER_TEMP', 'GITHUB_API_URL', 'GITHUB_REPOSITORY')) {
                 $savedEnvironment[$name] = [Environment]::GetEnvironmentVariable($name)
@@ -292,9 +292,14 @@ Describe 'CheckForWarningsUtils.psm1 Tests' {
                 { Test-ForNewWarnings @parameters } | Should -Not -Throw
                 Should -Invoke GetArtifactsFromWorkflowRun -ModuleName CheckForWarningsUtils -Times 1 -Exactly -ParameterFilter { $workflowRun -eq '42' -and $mask -eq 'BuildOutput' }
                 Mock GetArtifactsFromWorkflowRun -ModuleName CheckForWarningsUtils {}
-                { Test-ForNewWarnings @parameters } | Should -Throw '*refusing to skip warning comparison*'
+                { Test-ForNewWarnings @parameters } | Should -Not -Throw
                 $env:_ALGoMergeQueueBaseline = ''
                 { Test-ForNewWarnings @parameters } | Should -Not -Throw
+                Should -Invoke DownloadArtifact -ModuleName CheckForWarningsUtils -Times 1 -Exactly
+                Mock GetArtifactsFromWorkflowRun -ModuleName CheckForWarningsUtils { throw 'Artifact lookup failed' }
+                { Test-ForNewWarnings @parameters } | Should -Throw 'Artifact lookup failed'
+                $env:_ALGoMergeQueueBaseline = '{"runId":"42","sha":"parent"}'
+                { Test-ForNewWarnings @parameters } | Should -Throw 'Artifact lookup failed'
             }
             finally {
                 foreach ($name in $savedEnvironment.Keys) {
