@@ -125,27 +125,10 @@ $projectDependencies = $projectDependenciesJson | ConvertFrom-Json | ConvertTo-H
 $settings = $env:Settings | ConvertFrom-Json | ConvertTo-HashTable -recurse
 if ($env:GITHUB_EVENT_NAME -eq 'pull_request' -and $settings.incrementalBuilds['useMergeQueueBaseline']) {
     $mergeQueueBaselineJson = ''
-    if ($settings.incrementalBuilds.onPull_Request -and $settings.incrementalBuilds.mode -eq 'modifiedApps') {
-        $ghEvent = Get-Content $env:GITHUB_EVENT_PATH -Encoding UTF8 | ConvertFrom-Json | ConvertTo-HashTable -recurse
-        $mergeSHA = RunAndCheck git -C $baseFolder rev-parse HEAD
-        # cat-file retains parent identities even in actions/checkout's shallow checkout.
-        $parents = @(RunAndCheck git -C $baseFolder cat-file -p HEAD | Where-Object { $_ -match '^parent ' } | ForEach-Object { $_.Substring(7) })
-        if ($mergeSHA -eq $env:GITHUB_SHA -and $parents.Count -eq 2 -and $parents[1] -eq $ghEvent.pull_request.head.sha) {
-            $candidate = FindSuccessfulMergeQueueRun -token $token -headSHA $parents[0] -retention $settings.incrementalBuilds.retentionDays
-            if ($candidate) {
-                if (Test-MergeQueueBaselineArtifacts -candidate $candidate -token $token -baseFolder $baseFolder -project $project -buildMode $buildMode -projectDependencies $projectDependencies -settings $settings) {
-                    $baselineWorkflowRunID = "$($candidate.id)"
-                    $mergeQueueBaselineJson = @{ runId = $baselineWorkflowRunID; sha = $candidate.head_sha; mergeSHA = $mergeSHA } | ConvertTo-Json -Compress
-                    OutputNotice "Using merge-group run $baselineWorkflowRunID at $($candidate.head_sha) as the PR app baseline for $project ($buildMode)."
-                }
-                else {
-                    OutputNotice "Merge-group run $($candidate.id) has ineligible artifacts; keeping CI/CD baseline."
-                }
-            }
-        }
-        else {
-            OutputNotice "Checkout is not the event's PR test merge; keeping CI/CD baseline."
-        }
+    $mergeQueueBaseline = Get-MergeQueueBaseline -token $token -baseFolder $baseFolder -project $project -buildMode $buildMode -projectDependencies $projectDependencies -settings $settings
+    if ($mergeQueueBaseline) {
+        $baselineWorkflowRunID = $mergeQueueBaseline.runId
+        $mergeQueueBaselineJson = $mergeQueueBaseline | ConvertTo-Json -Compress
     }
     Add-Content -Encoding UTF8 -Path $env:GITHUB_ENV -Value "_ALGoMergeQueueBaseline=$mergeQueueBaselineJson"
 }

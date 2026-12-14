@@ -141,12 +141,12 @@ Describe "Merge-queue baseline caller selection" {
         $buildMode = 'Default'
         $projectDependencies = @{ P = @('Dependency') }
         $token = 'dummy'
-        Mock RunAndCheck {
+        Mock RunAndCheck -ModuleName DownloadProjectDependencies {
             if ($args -contains 'rev-parse') { return 'merge' }
             @('tree tree-sha', 'parent target-parent', 'parent pr-head')
         }
-        Mock FindSuccessfulMergeQueueRun { @{ id = 42; head_sha = 'target-parent' } }
-        Mock Test-MergeQueueBaselineArtifacts { $true }
+        Mock FindSuccessfulMergeQueueRun -ModuleName DownloadProjectDependencies { @{ id = 42; head_sha = 'target-parent' } }
+        Mock Test-MergeQueueBaselineArtifacts -ModuleName DownloadProjectDependencies { $true }
     }
     AfterEach {
         foreach ($name in $savedEnvironment.Keys) {
@@ -165,8 +165,8 @@ Describe "Merge-queue baseline caller selection" {
         $baseline.runId | Should -Be '42'
         $baseline.sha | Should -Be 'target-parent'
         $baseline.mergeSHA | Should -Be 'merge'
-        Should -Invoke FindSuccessfulMergeQueueRun -Times 1 -Exactly -ParameterFilter { $headSHA -eq 'target-parent' -and $retention -eq 7 }
-        Should -Invoke Test-MergeQueueBaselineArtifacts -Times 1 -Exactly -ParameterFilter {
+        Should -Invoke FindSuccessfulMergeQueueRun -ModuleName DownloadProjectDependencies -Times 1 -Exactly -ParameterFilter { $headSHA -eq 'target-parent' -and $retention -eq 7 }
+        Should -Invoke Test-MergeQueueBaselineArtifacts -ModuleName DownloadProjectDependencies -Times 1 -Exactly -ParameterFilter {
             $candidate.id -eq 42 -and $project -eq 'P' -and $buildMode -eq 'Default' -and $projectDependencies.P -contains 'Dependency'
         }
     }
@@ -175,12 +175,12 @@ Describe "Merge-queue baseline caller selection" {
         @{ case = 'no candidate' }, @{ case = 'ineligible artifacts' }
     ) {
         param($case)
-        if ($case -eq 'no candidate') { Mock FindSuccessfulMergeQueueRun {} }
-        else { Mock Test-MergeQueueBaselineArtifacts { $false } }
+        if ($case -eq 'no candidate') { Mock FindSuccessfulMergeQueueRun -ModuleName DownloadProjectDependencies {} }
+        else { Mock Test-MergeQueueBaselineArtifacts -ModuleName DownloadProjectDependencies { $false } }
         . $selectBaseline
         $baselineWorkflowRunID | Should -Be '123'
         Get-Content $env:GITHUB_ENV -Encoding UTF8 | Should -Be '_ALGoMergeQueueBaseline='
-        if ($case -eq 'no candidate') { Should -Invoke Test-MergeQueueBaselineArtifacts -Times 0 -Exactly }
+        if ($case -eq 'no candidate') { Should -Invoke Test-MergeQueueBaselineArtifacts -ModuleName DownloadProjectDependencies -Times 0 -Exactly }
     }
 
     It 'does not discover candidates outside opted-in PR modifiedApps builds: <case>' -TestCases @(
@@ -195,10 +195,11 @@ Describe "Merge-queue baseline caller selection" {
             default { $env:GITHUB_EVENT_NAME = $case }
         }
         $env:Settings = $queueSettings | ConvertTo-Json -Depth 3 -Compress
+        Get-MergeQueueBaseline -token $token -baseFolder $baseFolder -project $project -buildMode $buildMode -projectDependencies $projectDependencies -settings $queueSettings | Should -BeNullOrEmpty
         . $selectBaseline
         $baselineWorkflowRunID | Should -Be '123'
-        Should -Invoke FindSuccessfulMergeQueueRun -Times 0 -Exactly
-        Should -Invoke Test-MergeQueueBaselineArtifacts -Times 0 -Exactly
+        Should -Invoke FindSuccessfulMergeQueueRun -ModuleName DownloadProjectDependencies -Times 0 -Exactly
+        Should -Invoke Test-MergeQueueBaselineArtifacts -ModuleName DownloadProjectDependencies -Times 0 -Exactly
     }
 
     It 'rejects a head-only, stale or unrelated merge checkout: <case>' -TestCases @(
@@ -208,23 +209,32 @@ Describe "Merge-queue baseline caller selection" {
         if ($case -eq 'stale') { $env:GITHUB_SHA = 'another-merge' }
         if ($case -eq 'unrelated') { '{"pull_request":{"head":{"sha":"another-head"}}}' | Set-Content $env:GITHUB_EVENT_PATH -Encoding UTF8 }
         if ($case -eq 'head-only') {
-            Mock RunAndCheck {
+            Mock RunAndCheck -ModuleName DownloadProjectDependencies {
                 if ($args -contains 'rev-parse') { return 'merge' }
                 'parent target-parent'
             }
         }
         . $selectBaseline
         $baselineWorkflowRunID | Should -Be '123'
-        Should -Invoke FindSuccessfulMergeQueueRun -Times 0 -Exactly
+        Should -Invoke FindSuccessfulMergeQueueRun -ModuleName DownloadProjectDependencies -Times 0 -Exactly
     }
 
     It 'propagates <stage> errors without selecting a new baseline' -TestCases @(
         @{ stage = 'lookup' }, @{ stage = 'validation' }
     ) {
         param($stage)
-        if ($stage -eq 'lookup') { Mock FindSuccessfulMergeQueueRun { throw 'Lookup failed' } }
-        else { Mock Test-MergeQueueBaselineArtifacts { throw 'Validation failed' } }
+        if ($stage -eq 'lookup') { Mock FindSuccessfulMergeQueueRun -ModuleName DownloadProjectDependencies { throw 'Lookup failed' } }
+        else { Mock Test-MergeQueueBaselineArtifacts -ModuleName DownloadProjectDependencies { throw 'Validation failed' } }
         { . $selectBaseline } | Should -Throw '*failed'
+        $baselineWorkflowRunID | Should -Be '123'
+        Test-Path $env:GITHUB_ENV | Should -BeFalse
+    }
+
+    It 'returns selected metadata without applying or exporting the baseline itself' {
+        $selected = Get-MergeQueueBaseline -token $token -baseFolder $baseFolder -project $project -buildMode $buildMode -projectDependencies $projectDependencies -settings $queueSettings
+        $selected.runId | Should -Be '42'
+        $selected.sha | Should -Be 'target-parent'
+        $selected.mergeSHA | Should -Be 'merge'
         $baselineWorkflowRunID | Should -Be '123'
         Test-Path $env:GITHUB_ENV | Should -BeFalse
     }

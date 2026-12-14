@@ -3,6 +3,60 @@ Import-Module -Name (Join-Path $PSScriptRoot '../Github-Helper.psm1')
 
 <#
 .SYNOPSIS
+    Selects an eligible merge-queue baseline for an opted-in PR test merge.
+.PARAMETER token
+    GitHub access token used for candidate and artifact lookup.
+.PARAMETER baseFolder
+    Local repository root whose checked-out commit is validated against the PR event.
+.PARAMETER project
+    Repository-relative project path; '.' or empty denotes the root project.
+.PARAMETER buildMode
+    Current build mode, normally 'Default'.
+.PARAMETER projectDependencies
+    Map of project paths to direct and transitive dependency project paths.
+.PARAMETER settings
+    Resolved current-project/build-mode settings, including incrementalBuilds controls.
+.OUTPUTS
+    A runId/sha/mergeSHA hashtable, or nothing when ineligible. Errors propagate.
+    The caller applies the selection and exports it to subsequent steps.
+#>
+function Get-MergeQueueBaseline {
+    param(
+        [string] $token,
+        [string] $baseFolder,
+        [string] $project,
+        [string] $buildMode,
+        [hashtable] $projectDependencies,
+        [hashtable] $settings
+    )
+
+    if ($env:GITHUB_EVENT_NAME -ne 'pull_request' -or
+        !$settings.incrementalBuilds['useMergeQueueBaseline'] -or
+        !$settings.incrementalBuilds.onPull_Request -or $settings.incrementalBuilds.mode -ne 'modifiedApps') {
+        return
+    }
+
+    $ghEvent = Get-Content $env:GITHUB_EVENT_PATH -Encoding UTF8 | ConvertFrom-Json | ConvertTo-HashTable -recurse
+    $mergeSHA = RunAndCheck git -C $baseFolder rev-parse HEAD
+    # cat-file retains parent identities even in actions/checkout's shallow checkout.
+    $parents = @(RunAndCheck git -C $baseFolder cat-file -p HEAD | Where-Object { $_ -match '^parent ' } | ForEach-Object { $_.Substring(7) })
+    if ($mergeSHA -ne $env:GITHUB_SHA -or $parents.Count -ne 2 -or $parents[1] -ne $ghEvent.pull_request.head.sha) {
+        OutputNotice "Checkout is not the event's PR test merge; keeping CI/CD baseline."
+        return
+    }
+
+    $candidate = FindSuccessfulMergeQueueRun -token $token -headSHA $parents[0] -retention $settings.incrementalBuilds.retentionDays
+    if (!$candidate) { return }
+    if (!(Test-MergeQueueBaselineArtifacts -candidate $candidate -token $token -baseFolder $baseFolder -project $project -buildMode $buildMode -projectDependencies $projectDependencies -settings $settings)) {
+        OutputNotice "Merge-group run $($candidate.id) has ineligible artifacts; keeping CI/CD baseline."
+        return
+    }
+    OutputNotice "Using merge-group run $($candidate.id) at $($candidate.head_sha) as the PR app baseline for $project ($buildMode)."
+    return @{ runId = "$($candidate.id)"; sha = $candidate.head_sha; mergeSHA = $mergeSHA }
+}
+
+<#
+.SYNOPSIS
     Tests whether a candidate merge-queue run has usable artifacts for a PR build dimension.
 .DESCRIPTION
     Checks required artifact availability for this project and its dependencies.
@@ -535,4 +589,4 @@ function Write-DependencyFileWarnings {
     }
 }
 
-Export-ModuleMember -Function Get-AppFilesFromUrl, Get-AppFilesFromLocalPath, Get-DependenciesFromInstallApps, Get-DependencyArtifactPattern, Resolve-DependencyFiles, Write-DependencyFileWarnings, Test-MergeQueueBaselineArtifacts
+Export-ModuleMember -Function Get-AppFilesFromUrl, Get-AppFilesFromLocalPath, Get-DependenciesFromInstallApps, Get-DependencyArtifactPattern, Resolve-DependencyFiles, Write-DependencyFileWarnings, Get-MergeQueueBaseline, Test-MergeQueueBaselineArtifacts
