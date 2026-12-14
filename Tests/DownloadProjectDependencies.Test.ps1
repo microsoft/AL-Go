@@ -203,16 +203,17 @@ Describe "Merge-queue baseline caller selection" {
     }
 
     It 'rejects an invalid, stale or unrelated merge checkout: <case>' -TestCases @(
-        @{ case = 'no-parents' }, @{ case = 'head-only' }, @{ case = 'multiple-parents' }, @{ case = 'stale' }, @{ case = 'unrelated' }
+        @{ case = 'no-parents' }, @{ case = 'head-only' }, @{ case = 'multiple-parents' }, @{ case = 'message-parent' }, @{ case = 'stale' }, @{ case = 'unrelated' }
     ) {
         param($case)
         if ($case -eq 'stale') { $env:GITHUB_SHA = 'another-merge' }
         if ($case -eq 'unrelated') { '{"pull_request":{"head":{"sha":"another-head"}}}' | Set-Content $env:GITHUB_EVENT_PATH -Encoding UTF8 }
-        if ($case -in @('no-parents', 'head-only', 'multiple-parents')) {
+        if ($case -in @('no-parents', 'head-only', 'multiple-parents', 'message-parent')) {
             $script:checkoutParents = switch ($case) {
                 'no-parents' { 'tree tree-sha' }
                 'head-only' { 'parent target-parent' }
                 'multiple-parents' { @('parent target-parent', 'parent pr-head', 'parent another-head') }
+                'message-parent' { @('parent target-parent', '', 'parent pr-head') }
             }
             Mock RunAndCheck -ModuleName DownloadProjectDependencies {
                 if ($args -contains 'rev-parse') { return 'merge' }
@@ -222,6 +223,34 @@ Describe "Merge-queue baseline caller selection" {
         . $selectBaseline
         $baselineWorkflowRunID | Should -Be '123'
         Should -Invoke FindSuccessfulMergeQueueRun -ModuleName DownloadProjectDependencies -Times 0 -Exactly
+    }
+
+    It 'reads both real merge parents from a depth-one checkout without treating message lines as parents' {
+        $source = Join-Path $TestDrive 'source'
+        $baseFolder = Join-Path $TestDrive 'shallow'
+        RunAndCheck git init --quiet --initial-branch=main $source
+        RunAndCheck git -C $source config user.name 'Test User'
+        RunAndCheck git -C $source config user.email 'test@example.com'
+        RunAndCheck git -C $source -c commit.gpgsign=false commit --quiet --allow-empty -m 'initial'
+        RunAndCheck git -C $source checkout --quiet -b feature
+        RunAndCheck git -C $source -c commit.gpgsign=false commit --quiet --allow-empty -m 'PR'
+        $prHead = RunAndCheck git -C $source rev-parse HEAD
+        RunAndCheck git -C $source checkout --quiet main
+        RunAndCheck git -C $source -c commit.gpgsign=false commit --quiet --allow-empty -m 'target'
+        $script:targetParent = RunAndCheck git -C $source rev-parse HEAD
+        RunAndCheck git -C $source -c commit.gpgsign=false merge --quiet --no-ff feature -m 'test merge' -m "parent $('f' * 40)"
+        $env:GITHUB_SHA = RunAndCheck git -C $source rev-parse HEAD
+        @{ pull_request = @{ head = @{ sha = $prHead } } } | ConvertTo-Json -Depth 3 | Set-Content $env:GITHUB_EVENT_PATH -Encoding UTF8
+        RunAndCheck git clone --quiet --depth=1 ([uri]$source).AbsoluteUri $baseFolder
+        (RunAndCheck git -C $baseFolder rev-list --count HEAD) | Should -Be '1'
+        $script:runCommand = (Get-Command RunAndCheck).ScriptBlock
+        Mock RunAndCheck -ModuleName DownloadProjectDependencies { & $script:runCommand @args }
+        Mock FindSuccessfulMergeQueueRun -ModuleName DownloadProjectDependencies { @{ id = 42; head_sha = $script:targetParent } }
+
+        . $selectBaseline
+
+        $baselineWorkflowRunID | Should -Be '42'
+        Should -Invoke FindSuccessfulMergeQueueRun -ModuleName DownloadProjectDependencies -Times 1 -Exactly -ParameterFilter { $headSHA -eq $script:targetParent }
     }
 
     It 'propagates <stage> errors without selecting a new baseline' -TestCases @(

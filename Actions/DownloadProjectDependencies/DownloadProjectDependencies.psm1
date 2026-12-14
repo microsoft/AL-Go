@@ -39,9 +39,14 @@ function Get-MergeQueueBaseline {
     $ghEvent = Get-Content $env:GITHUB_EVENT_PATH -Encoding UTF8 | ConvertFrom-Json | ConvertTo-HashTable -recurse
     $mergeSHA = RunAndCheck git -C $baseFolder rev-parse HEAD
     # cat-file retains parent identities even in actions/checkout's shallow checkout.
-    $parents = @(RunAndCheck git -C $baseFolder cat-file -p HEAD |
-        Where-Object { $_ -match '^parent ' } |
-        ForEach-Object { $_.Substring(7) })
+    $commitLines = RunAndCheck git -C $baseFolder cat-file -p HEAD
+    $parents = @()
+    foreach ($line in $commitLines) {
+        if ($line -eq '') { break }
+        if ($line -match '^parent (\S+)$') {
+            $parents += $Matches[1]
+        }
+    }
     $targetCommitSHA = $null
     $prHeadSHA = $null
     if ($parents.Count -eq 2) {
