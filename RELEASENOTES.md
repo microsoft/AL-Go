@@ -1,3 +1,7 @@
+### Merge-queue baselines for PR validation (preview)
+
+The optional `incrementalBuilds.useMergeQueueBaseline` setting (default `false`) lets PR app-level incremental builds reuse successful merge-queue artifacts on the exact parent of the tested merge, with per-project/build-mode fallback to CI/CD. Maintainers are responsible for compatible queue/PR compilation inputs, including historical queue artifacts; AL-Go does not fingerprint settings. Actual package versions are checked and validated downloads are reused within the job. CI/CD and shipping artifacts remain unchanged. See [eligibility and preview limitations](Scenarios/settings.md#merge-queue-baselines-preview).
+
 ### AL-Go settings schema
 
 The settings schema now recognizes `enableAppSourceCop`, `enablePerTenantExtensionCop`, `CICDPushBranches`, `CICDPullRequestBranches`, `BcContainerHelperVersion`, `trustedNuGetFeeds`, `ConditionalSettings`, `workflowSchedule`, and `workflowConcurrency`.
@@ -64,10 +68,6 @@ Optional repository settings below show the defaults; ordinary deployments need 
 - Issue 2405 - Fix AppSource publishing failures reporting duplicate extension IDs when multiple versions of the same dependency are included. Only the highest included version is submitted.
 
 ## v10.1
-
-### Merge-queue baselines for PR validation (preview)
-
-The optional `incrementalBuilds.useMergeQueueBaseline` setting (default `false`) lets PR app-level incremental builds reuse successful merge-queue artifacts on the exact parent of the tested merge, with per-project/build-mode fallback to CI/CD. Maintainers are responsible for compatible queue/PR compilation inputs, including historical queue artifacts; AL-Go does not fingerprint settings. Actual package versions are checked and validated downloads are reused within the job. CI/CD and shipping artifacts remain unchanged. See [eligibility and preview limitations](Scenarios/settings.md#merge-queue-baselines-preview).
 
 ### Optional draft PR build skipping
 
