@@ -43,8 +43,6 @@ function Get-MergeQueueBaseline {
     }
     $tempFolder = NewTemporaryFolder
     $alToolPath = ''
-    $selected = $false
-    $cachedArtifacts = @{}
     try {
         foreach ($baselineProject in ($projects | Select-Object -Unique)) {
             $projectSettings = $settings
@@ -79,13 +77,8 @@ function Get-MergeQueueBaseline {
                     OutputNotice "Merge-group run $($run.id) has no unique usable $prefix$mask artifact for $projectName; keeping CI/CD baseline."
                     return
                 }
-                $archive = DownloadArtifact -token $token -path $tempFolder -artifact $artifacts[0]
-                $folder = Join-Path $tempFolder "$($artifacts[0].id)"
-                $cachedArtifact = $artifacts[0] | ConvertTo-HashTable -recurse
-                $cachedArtifact.baselineArchive = $archive
-                $cachedArtifacts["$($projectName.Replace('\', '_').Replace('/', '_'))|$prefix$mask"] = $cachedArtifact
                 if ($mask -notin @('Apps', 'TestApps')) { continue }
-                Expand-Archive -LiteralPath $archive -DestinationPath $folder
+                $folder = DownloadArtifact -token $token -path $tempFolder -artifact $artifacts[0] -unpack
                 if (!$alToolPath) {
                     Import-Module (Join-Path $PSScriptRoot '..\.Modules\AlToolHelper.psm1') -DisableNameChecking
                     $alToolPath = GetAlToolPath
@@ -109,15 +102,12 @@ function Get-MergeQueueBaseline {
                 }
             }
         }
-        $cachePath = Join-Path $tempFolder 'artifacts.json'
-        $cachedArtifacts | ConvertTo-Json -Depth 99 -Compress | Set-Content -LiteralPath $cachePath -Encoding UTF8
-        $selected = $true
     }
     finally {
-        if (!$selected) { Remove-Item -LiteralPath $tempFolder -Recurse -Force }
+        Remove-Item -LiteralPath $tempFolder -Recurse -Force
     }
     OutputNotice "Using merge-group run $($run.id) at $($run.head_sha) as the PR app baseline for $project ($buildMode)."
-    return @{ runId = "$($run.id)"; sha = $run.head_sha; mergeSHA = $mergeSHA; repository = $env:GITHUB_REPOSITORY; cachePath = $cachePath }
+    return @{ runId = "$($run.id)"; sha = $run.head_sha; mergeSHA = $mergeSHA }
 }
 
 <#
