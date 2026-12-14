@@ -47,6 +47,8 @@ function Test-MergeQueueBaselineArtifacts {
     $tempFolder = NewTemporaryFolder
     $alToolPath = ''
     try {
+        # 1. Require unique, non-expired artifacts for every project/mode before downloading packages.
+        $packageChecks = @()
         foreach ($baselineProject in ($projects | Select-Object -Unique)) {
             $projectSettings = $settings
             $dependencyBuildMode = $buildMode
@@ -81,28 +83,55 @@ function Test-MergeQueueBaselineArtifacts {
                     return $false
                 }
                 if ($mask -notin @('Apps', 'TestApps')) { continue }
-                $folder = DownloadArtifact -token $token -path $tempFolder -artifact $artifacts[0] -unpack
-                if (!$alToolPath) {
-                    Import-Module (Join-Path $PSScriptRoot '..\.Modules\AlToolHelper.psm1') -DisableNameChecking
-                    $alToolPath = GetAlToolPath
+                $packageChecks += @{
+                    artifact = $artifacts[0]
+                    projectPath = Join-Path $baseFolder $baselineProject
+                    appFolders = $foldersByMask[$mask]
+                    appBuild = $projectSettings.appBuild
+                    appRevision = $projectSettings.appRevision
                 }
-                $manifests = @{}
-                foreach ($appFile in (Get-ChildItem -LiteralPath $folder -Filter '*.app' -Recurse -File)) {
-                    $manifest = Get-AlAppManifest -appFile $appFile.FullName -alToolPath $alToolPath
-                    if (!$manifests.ContainsKey($manifest.id) -or [version]$manifest.version -gt $manifests[$manifest.id]) {
-                        $manifests[$manifest.id] = [version]$manifest.version
-                    }
+            }
+        }
+
+        # 2. Inspect packages and require every expected app ID before comparing any PR target versions.
+        $versionChecks = @()
+        foreach ($check in $packageChecks) {
+            $folder = DownloadArtifact -token $token -path $tempFolder -artifact $check.artifact -unpack
+            if (!$alToolPath) {
+                Import-Module (Join-Path $PSScriptRoot '..\.Modules\AlToolHelper.psm1') -DisableNameChecking
+                $alToolPath = GetAlToolPath
+            }
+            $manifests = @{}
+            foreach ($appFile in (Get-ChildItem -LiteralPath $folder -Filter '*.app' -Recurse -File)) {
+                $manifest = Get-AlAppManifest -appFile $appFile.FullName -alToolPath $alToolPath
+                if (!$manifests.ContainsKey($manifest.id) -or [version]$manifest.version -gt $manifests[$manifest.id]) {
+                    $manifests[$manifest.id] = [version]$manifest.version
                 }
-                foreach ($appFolder in $foldersByMask[$mask]) {
-                    $appJsonPath = Join-Path (Join-Path $baseFolder $baselineProject) (Join-Path $appFolder 'app.json')
-                    $appJson = Get-Content $appJsonPath -Encoding UTF8 | ConvertFrom-Json | ConvertTo-HashTable -recurse
-                    $sourceVersion = [version]$appJson.version
-                    $targetVersion = [version]"$($sourceVersion.Major).$($sourceVersion.Minor).$($projectSettings.appBuild).$($projectSettings.appRevision)"
-                    if (!$manifests.ContainsKey($appJson.id) -or $manifests[$appJson.id] -gt $targetVersion) {
-                        OutputNotice "Merge-group run $($candidate.id) has a missing or newer package for $appFolder."
-                        return $false
-                    }
+            }
+            foreach ($appFolder in $check.appFolders) {
+                $appJsonPath = Join-Path $check.projectPath (Join-Path $appFolder 'app.json')
+                $appJson = Get-Content $appJsonPath -Encoding UTF8 | ConvertFrom-Json | ConvertTo-HashTable -recurse
+                if (!$manifests.ContainsKey($appJson.id)) {
+                    OutputNotice "Merge-group run $($candidate.id) has a missing package for $appFolder."
+                    return $false
                 }
+                $versionChecks += @{
+                    appFolder = $appFolder
+                    packageVersion = $manifests[$appJson.id]
+                    sourceVersion = $appJson.version
+                    appBuild = $check.appBuild
+                    appRevision = $check.appRevision
+                }
+            }
+        }
+
+        # 3. Reject packages newer than this PR's computed versions, including older PR reruns.
+        foreach ($check in $versionChecks) {
+            $sourceVersion = [version]$check.sourceVersion
+            $targetVersion = [version]"$($sourceVersion.Major).$($sourceVersion.Minor).$($check.appBuild).$($check.appRevision)"
+            if ($check.packageVersion -gt $targetVersion) {
+                OutputNotice "Merge-group run $($candidate.id) has a newer package for $($check.appFolder)."
+                return $false
             }
         }
     }

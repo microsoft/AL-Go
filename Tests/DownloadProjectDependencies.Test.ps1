@@ -74,6 +74,7 @@ Describe "Merge-queue baseline artifact eligibility" {
         $eligible = Test-MergeQueueBaselineArtifacts @queueParameters
         $eligible | Should -BeOfType ([bool])
         $eligible | Should -BeFalse
+        Should -Invoke DownloadArtifact -ModuleName DownloadProjectDependencies -Times 0 -Exactly
     }
 
     It 'rejects artifacts when a dependency project is absent from the queue' {
@@ -81,6 +82,22 @@ Describe "Merge-queue baseline artifact eligibility" {
         Mock ReadSettings -ModuleName DownloadProjectDependencies { $script:queueSettings + @{ buildModes = @('Default'); runNumberOffset = 0 } }
         Mock GetArtifactsFromWorkflowRun -ModuleName DownloadProjectDependencies {} -ParameterFilter { $projects -eq 'OtherCountry' }
         Test-MergeQueueBaselineArtifacts @queueParameters | Should -BeFalse
+        Should -Invoke DownloadArtifact -ModuleName DownloadProjectDependencies -Times 0 -Exactly
+    }
+
+    It 'checks all expected app IDs before rejecting newer package versions' {
+        $queueParameters.projectDependencies = @{ P = @('Dependency') }
+        Mock ReadSettings -ModuleName DownloadProjectDependencies { $script:queueSettings + @{ buildModes = @('Default'); runNumberOffset = 0 } }
+        New-Item (Join-Path $TestDrive 'Dependency\App') -ItemType Directory -Force | Out-Null
+        '{"id":"missing-id","version":"1.0.0.0"}' | Set-Content (Join-Path $TestDrive 'Dependency\App\app.json') -Encoding UTF8
+        Mock Get-AlAppManifest -ModuleName DownloadProjectDependencies { @{ id = 'app-id'; version = '1.0.2147483647.21' } }
+        Mock OutputNotice -ModuleName DownloadProjectDependencies {}
+
+        Test-MergeQueueBaselineArtifacts @queueParameters | Should -BeFalse
+
+        Should -Invoke DownloadArtifact -ModuleName DownloadProjectDependencies -Times 2 -Exactly
+        Should -Invoke OutputNotice -ModuleName DownloadProjectDependencies -Times 1 -Exactly -ParameterFilter { $message -like '*missing package*' }
+        Should -Invoke OutputNotice -ModuleName DownloadProjectDependencies -Times 0 -Exactly -ParameterFilter { $message -like '*newer package*' }
     }
 
     It 'validates dependency packages using their supported build mode and version settings' {
