@@ -707,7 +707,7 @@ AL-Go for GitHub now supports incremental builds, which means that unchanged pro
 
 ### Support for GitHub App authentication
 
-AL-Go for GitHub now supports using a GitHub App specification as the GhTokenWorkflow secret for a more secure way of allowing repositories to run Update AL-Go System Files and other workflows which are creating commits and pull requests. See the [GhTokenWorkflow secret documentation](https://aka.ms/algosecrets#GhTokenWorkflow).
+AL-Go for GitHub now supports using a GitHub App specification as the GhTokenWorkflow secret for a more secure way of allowing repositories to run Update AL-Go System Files and other workflows which are creating commits and pull requests. See the [GhTokenWorkflow secret documentation](https://aka.ms/algosecrets#GhTokenWorkflow) and the [GitHub App authentication walkthrough](https://github.com/microsoft/AL-Go/blob/main/Scenarios/GhTokenWorkflow.md).
 
 ### Support for embedded secrets in installApps and installTestApps settings
 
