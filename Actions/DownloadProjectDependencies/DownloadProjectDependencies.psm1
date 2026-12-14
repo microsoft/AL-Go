@@ -5,13 +5,13 @@ Import-Module -Name (Join-Path $PSScriptRoot '../Github-Helper.psm1')
 .SYNOPSIS
     Tests whether a candidate merge-queue run has usable artifacts for a PR build dimension.
 .DESCRIPTION
-    Checks artifact coverage and versions of available packages for this project
-    and its dependencies. Missing apps are left to the existing build logic.
+    Checks required artifact availability for this project and its dependencies.
+    Package downloads and missing-app handling remain in the existing build logic.
     Discovery and baseline selection belong to the caller.
 .PARAMETER candidate
     Run hashtable returned by FindSuccessfulMergeQueueRun; its id identifies the artifacts to check.
 .PARAMETER token
-    GitHub access token used to list and download workflow artifacts.
+    GitHub access token used to list workflow artifacts.
 .PARAMETER baseFolder
     Local repository root containing project settings and app source folders.
 .PARAMETER project
@@ -24,9 +24,9 @@ Import-Module -Name (Join-Path $PSScriptRoot '../Github-Helper.psm1')
     An absent entry means the current project has no dependency projects.
 .PARAMETER settings
     Resolved current-project/build-mode settings, including app/test folder selection,
-    doNotBuildTests, generateDependencyArtifact, and the PR's appBuild/appRevision.
+    doNotBuildTests and generateDependencyArtifact.
 .OUTPUTS
-    Boolean eligibility. Unexpected API, download and package inspection errors propagate.
+    Boolean eligibility. Unexpected API and settings errors propagate.
 #>
 function Test-MergeQueueBaselineArtifacts {
     [OutputType([bool])]
@@ -45,86 +45,34 @@ function Test-MergeQueueBaselineArtifacts {
     if ($projectDependencies.ContainsKey($project)) {
         $projects += @($projectDependencies[$project])
     }
-    $tempFolder = NewTemporaryFolder
-    $alToolPath = ''
-    try {
-        # 1. Require unique, non-expired artifacts for every project/mode before downloading packages.
-        $packageChecks = @()
-        foreach ($baselineProject in ($projects | Select-Object -Unique)) {
-            $projectSettings = $settings
-            $dependencyBuildMode = $buildMode
-            if ($baselineProject -ne $project) {
-                $projectSettings = ReadSettings -baseFolder $baseFolder -project $baselineProject
-                if ($buildMode -ne 'Default' -and $projectSettings.buildModes -notcontains $buildMode) {
-                    $dependencyBuildMode = 'Default'
-                }
-                $projectSettings = ReadSettings -baseFolder $baseFolder -project $baselineProject -buildMode $dependencyBuildMode
-                $projectSettings.appBuild = [int32]::MaxValue
-                $projectSettings.appRevision = $projectSettings.runNumberOffset + [int]$env:GITHUB_RUN_NUMBER
+    # Require unique, non-expired artifacts for each project and its supported build mode.
+    foreach ($baselineProject in ($projects | Select-Object -Unique)) {
+        $projectSettings = $settings
+        $dependencyBuildMode = $buildMode
+        if ($baselineProject -ne $project) {
+            $projectSettings = ReadSettings -baseFolder $baseFolder -project $baselineProject
+            if ($buildMode -ne 'Default' -and $projectSettings.buildModes -notcontains $buildMode) {
+                $dependencyBuildMode = 'Default'
             }
-            ResolveProjectFolders -baseFolder $baseFolder -project $baselineProject -projectSettings ([ref] $projectSettings)
-            $projectName = $baselineProject
-            if (!$projectName -or $projectName -eq '.') { $projectName = $env:GITHUB_REPOSITORY -replace '.+/' }
-            $prefix = ''
-            if ($dependencyBuildMode -ne 'Default') { $prefix = $dependencyBuildMode }
-            $foldersByMask = @{
-                Apps = @($projectSettings.appFolders)
-                TestApps = @()
-            }
-            if (!$projectSettings.doNotBuildTests) {
-                $foldersByMask.TestApps = @($projectSettings.testFolders) + @($projectSettings.bcptTestFolders)
-            }
-            $masks = @($foldersByMask.Keys | Where-Object { $foldersByMask[$_].Count -gt 0 })
-            if ($baselineProject -eq $project) { $masks = @('BuildOutput') + $masks }
-            if ($projectSettings.generateDependencyArtifact) { $masks += 'Dependencies' }
-            foreach ($mask in $masks) {
-                $artifacts = @(GetArtifactsFromWorkflowRun -workflowRun $candidate.id -token $token -api_url $env:GITHUB_API_URL -repository $env:GITHUB_REPOSITORY -mask "$prefix$mask" -projects $projectName)
-                if ($artifacts.Count -ne 1) {
-                    OutputNotice "Merge-group run $($candidate.id) has no unique usable $prefix$mask artifact for $projectName."
-                    return $false
-                }
-                if ($mask -notin @('Apps', 'TestApps')) { continue }
-                $packageChecks += @{
-                    artifact = $artifacts[0]
-                    projectPath = Join-Path $baseFolder $baselineProject
-                    appFolders = $foldersByMask[$mask]
-                    appBuild = $projectSettings.appBuild
-                    appRevision = $projectSettings.appRevision
-                }
+            $projectSettings = ReadSettings -baseFolder $baseFolder -project $baselineProject -buildMode $dependencyBuildMode
+        }
+        ResolveProjectFolders -baseFolder $baseFolder -project $baselineProject -projectSettings ([ref] $projectSettings)
+        $projectName = $baselineProject
+        if (!$projectName -or $projectName -eq '.') { $projectName = $env:GITHUB_REPOSITORY -replace '.+/' }
+        $prefix = ''
+        if ($dependencyBuildMode -ne 'Default') { $prefix = $dependencyBuildMode }
+        $masks = @()
+        if ($projectSettings.appFolders.Count -gt 0) { $masks += 'Apps' }
+        if (!$projectSettings.doNotBuildTests -and ($projectSettings.testFolders.Count -gt 0 -or $projectSettings.bcptTestFolders.Count -gt 0)) { $masks += 'TestApps' }
+        if ($baselineProject -eq $project) { $masks = @('BuildOutput') + $masks }
+        if ($projectSettings.generateDependencyArtifact) { $masks += 'Dependencies' }
+        foreach ($mask in $masks) {
+            $artifacts = @(GetArtifactsFromWorkflowRun -workflowRun $candidate.id -token $token -api_url $env:GITHUB_API_URL -repository $env:GITHUB_REPOSITORY -mask "$prefix$mask" -projects $projectName)
+            if ($artifacts.Count -ne 1) {
+                OutputNotice "Merge-group run $($candidate.id) has no unique usable $prefix$mask artifact for $projectName."
+                return $false
             }
         }
-
-        # 2. Reject available packages newer than this PR; missing apps follow the normal compile path.
-        foreach ($check in $packageChecks) {
-            $folder = DownloadArtifact -token $token -path $tempFolder -artifact $check.artifact -unpack
-            if (!$alToolPath) {
-                Import-Module (Join-Path $PSScriptRoot '..\.Modules\AlToolHelper.psm1') -DisableNameChecking
-                $alToolPath = GetAlToolPath
-            }
-            $manifests = @{}
-            foreach ($appFile in (Get-ChildItem -LiteralPath $folder -Filter '*.app' -Recurse -File)) {
-                $manifest = Get-AlAppManifest -appFile $appFile.FullName -alToolPath $alToolPath
-                if (!$manifests.ContainsKey($manifest.id) -or [version]$manifest.version -gt $manifests[$manifest.id]) {
-                    $manifests[$manifest.id] = [version]$manifest.version
-                }
-            }
-            foreach ($appFolder in $check.appFolders) {
-                $appJsonPath = Join-Path $check.projectPath (Join-Path $appFolder 'app.json')
-                $appJson = Get-Content $appJsonPath -Encoding UTF8 | ConvertFrom-Json | ConvertTo-HashTable -recurse
-                if (!$manifests.ContainsKey($appJson.id)) {
-                    continue
-                }
-                $sourceVersion = [version]$appJson.version
-                $targetVersion = [version]"$($sourceVersion.Major).$($sourceVersion.Minor).$($check.appBuild).$($check.appRevision)"
-                if ($manifests[$appJson.id] -gt $targetVersion) {
-                    OutputNotice "Merge-group run $($candidate.id) has a newer package for $appFolder."
-                    return $false
-                }
-            }
-        }
-    }
-    finally {
-        Remove-Item -LiteralPath $tempFolder -Recurse -Force
     }
     return $true
 }

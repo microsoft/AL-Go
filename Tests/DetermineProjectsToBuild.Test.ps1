@@ -1389,15 +1389,12 @@ Describe "Get-UnmodifiedAppsFromBaselineWorkflowRun" {
 
     It 'keeps a queue baseline with a missing app and reuses only the existing app by its actual package filename' {
         Import-Module (Join-Path $PSScriptRoot '../Actions/DownloadProjectDependencies/DownloadProjectDependencies.psm1') -DisableNameChecking
-        Import-Module (Join-Path $PSScriptRoot '../Actions/.Modules/AlToolHelper.psm1') -DisableNameChecking
         Import-Module (Join-Path $PSScriptRoot '../Actions/.Modules/CompileFromWorkspace.psm1') -DisableNameChecking
         $repoSettings = @{ projects = @(); fullBuildPatterns = @(); powerPlatformSolutionFolder = ''; useProjectDependencies = $false }
         New-Item "$baseFolder/.github/AL-Go-Settings.json" -ItemType File -Force -Value ($repoSettings | ConvertTo-Json) | Out-Null
         New-Item "$baseFolder/.AL-Go/settings.json" -ItemType File -Force -Value '{"appFolders":["Existing","Missing"],"testFolders":[]}' | Out-Null
-        $existingId = [guid]::NewGuid().ToString()
         foreach ($name in @('Existing', 'Missing')) {
             $app = @{ id = [guid]::NewGuid().ToString(); publisher = 'Test'; name = $name; version = '1.0.0.0'; dependencies = @() }
-            if ($name -eq 'Existing') { $app.id = $existingId }
             New-Item "$baseFolder/$name/app.json" -ItemType File -Force -Value ($app | ConvertTo-Json) | Out-Null
         }
         $env:Settings = $repoSettings | ConvertTo-Json -Compress
@@ -1406,22 +1403,17 @@ Describe "Get-UnmodifiedAppsFromBaselineWorkflowRun" {
         Set-Content $package 'package fixture' -Encoding UTF8
         $archive = Join-Path $baseFolder 'baseline.zip'
         Compress-Archive -LiteralPath $package -DestinationPath $archive
-        $settings = @{ appFolders = @('Existing', 'Missing'); testFolders = @(); bcptTestFolders = @(); doNotBuildTests = $false; generateDependencyArtifact = $false; appBuild = [int32]::MaxValue; appRevision = 20 }
+        $settings = @{ appFolders = @('Existing', 'Missing'); testFolders = @(); bcptTestFolders = @(); doNotBuildTests = $false; generateDependencyArtifact = $false }
         Mock GetArtifactsFromWorkflowRun -ModuleName DownloadProjectDependencies { @{ id = 42; name = $mask } }
         Mock GetArtifactsFromWorkflowRun -ModuleName DetermineProjectsToBuild { @{ id = 42; name = $mask } }
-        Mock GetAlToolPath -ModuleName DownloadProjectDependencies { 'altool' }
-        Mock Get-AlAppManifest -ModuleName DownloadProjectDependencies { @{ id = $existingId; version = '1.0.2147483647.19' } }
-        Mock DownloadArtifact -ModuleName DownloadProjectDependencies {
-            $folder = Join-Path $path 'Apps'
-            Expand-Archive -LiteralPath $archive -DestinationPath $folder
-            $folder
-        }
+        Mock DownloadArtifact -ModuleName DownloadProjectDependencies { throw 'Eligibility must not download packages' }
         Mock DownloadArtifact -ModuleName DetermineProjectsToBuild {
             $zip = Join-Path $path 'Apps.zip'
             Copy-Item -LiteralPath $archive -Destination $zip
             $zip
         }
         Test-MergeQueueBaselineArtifacts -candidate @{ id = 42 } -token 'dummy' -baseFolder $baseFolder -project '.' -buildMode 'Default' -projectDependencies @{} -settings $settings | Should -BeTrue
+        Should -Invoke DownloadArtifact -ModuleName DownloadProjectDependencies -Times 0 -Exactly
 
         $projectFolder = $baseFolder
         $buildArtifactFolder = Join-Path $baseFolder '.buildartifacts'

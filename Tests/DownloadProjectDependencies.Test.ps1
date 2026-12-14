@@ -19,33 +19,21 @@ Describe "Merge-queue baseline artifact eligibility" {
     }
     BeforeEach {
         $script:savedQueueEnvironment = @{}
-        foreach ($name in @('GITHUB_REPOSITORY', 'GITHUB_API_URL', 'GITHUB_RUN_NUMBER')) {
+        foreach ($name in @('GITHUB_REPOSITORY', 'GITHUB_API_URL')) {
             $script:savedQueueEnvironment[$name] = [Environment]::GetEnvironmentVariable($name)
         }
         $env:GITHUB_REPOSITORY = 'test/repo'
         $env:GITHUB_API_URL = 'https://api.github.com'
-        $env:GITHUB_RUN_NUMBER = '20'
-        New-Item (Join-Path $TestDrive 'P\App') -ItemType Directory -Force | Out-Null
-        '{"id":"app-id","version":"1.0.0.0"}' | Set-Content (Join-Path $TestDrive 'P\App\app.json') -Encoding UTF8
-        New-Item (Join-Path $TestDrive 'packages') -ItemType Directory -Force | Out-Null
-        Set-Content (Join-Path $TestDrive 'packages\app.app') '' -Encoding UTF8
         $script:queueSettings = @{
-            incrementalBuilds = @{ useMergeQueueBaseline = $true; onPull_Request = $true; mode = 'modifiedApps'; retentionDays = 7 }
             appFolders = @('App'); testFolders = @(); bcptTestFolders = @(); doNotBuildTests = $false
-            appBuild = [int32]::MaxValue; appRevision = 20; generateDependencyArtifact = $false
+            generateDependencyArtifact = $false
         }
         $script:queueParameters = @{ candidate = @{ id = 42; head_sha = 'target-parent' }; token = 'dummy'; baseFolder = $TestDrive; project = 'P'; buildMode = 'Default'; projectDependencies = @{}; settings = $script:queueSettings }
         Mock ResolveProjectFolders -ModuleName DownloadProjectDependencies {}
-        Mock NewTemporaryFolder -ModuleName DownloadProjectDependencies { (New-Item (Join-Path $TestDrive ([guid]::NewGuid().ToString())) -ItemType Directory).FullName }
         Mock GetArtifactsFromWorkflowRun -ModuleName DownloadProjectDependencies { @{ id = "$projects-$mask"; name = "$projects-$mask"; archive_download_url = 'https://api.github.com/artifact' } }
-        Mock DownloadArtifact -ModuleName DownloadProjectDependencies {
-            $folder = Join-Path $path $artifact.name
-            New-Item $folder -ItemType Directory -Force | Out-Null
-            Copy-Item (Join-Path $TestDrive 'packages\*.app') $folder
-            return $folder
-        }
-        Mock GetAlToolPath -ModuleName DownloadProjectDependencies { 'altool' }
-        Mock Get-AlAppManifest -ModuleName DownloadProjectDependencies { @{ id = 'app-id'; version = '1.0.2147483647.19' } }
+        Mock DownloadArtifact -ModuleName DownloadProjectDependencies { throw 'Validator must not download packages' }
+        Mock GetAlToolPath -ModuleName DownloadProjectDependencies { throw 'Validator must not resolve AlTool' }
+        Mock Get-AlAppManifest -ModuleName DownloadProjectDependencies { throw 'Validator must not inspect packages' }
     }
     AfterEach {
         foreach ($name in $script:savedQueueEnvironment.Keys) {
@@ -59,15 +47,19 @@ Describe "Merge-queue baseline artifact eligibility" {
         $eligible | Should -BeTrue
         Should -Invoke GetArtifactsFromWorkflowRun -ModuleName DownloadProjectDependencies -Times 0 -Exactly -ParameterFilter { $mask -eq 'TestApps' }
         Should -Invoke GetArtifactsFromWorkflowRun -ModuleName DownloadProjectDependencies -Times 1 -Exactly -ParameterFilter { $mask -eq 'BuildOutput' }
+        Should -Invoke DownloadArtifact -ModuleName DownloadProjectDependencies -Times 0 -Exactly
+        Should -Invoke GetAlToolPath -ModuleName DownloadProjectDependencies -Times 0 -Exactly
+        Should -Invoke Get-AlAppManifest -ModuleName DownloadProjectDependencies -Times 0 -Exactly
     }
 
     It 'returns boolean false for missing or expired required artifacts: <mask>' -TestCases @(
-        @{ mask = 'Apps' }, @{ mask = 'TestApps' }, @{ mask = 'BuildOutput' }, @{ mask = 'CleanApps' }
+        @{ mask = 'Apps' }, @{ mask = 'TestApps' }, @{ mask = 'BuildOutput' }, @{ mask = 'CleanApps' }, @{ mask = 'Dependencies' }
     ) {
         param($mask)
         $script:missingQueueMask = $mask
         if ($mask -eq 'TestApps') { $queueSettings.testFolders = @('Tests') }
         if ($mask -eq 'CleanApps') { $queueParameters.buildMode = 'Clean' }
+        if ($mask -eq 'Dependencies') { $queueSettings.generateDependencyArtifact = $true }
         Mock GetArtifactsFromWorkflowRun -ModuleName DownloadProjectDependencies {
             if ($mask -ne $script:missingQueueMask) { @{ id = "$projects-$mask"; name = "$projects-$mask" } }
         }
@@ -79,30 +71,17 @@ Describe "Merge-queue baseline artifact eligibility" {
 
     It 'rejects artifacts when a dependency project is absent from the queue' {
         $queueParameters.projectDependencies = @{ P = @('OtherCountry') }
-        Mock ReadSettings -ModuleName DownloadProjectDependencies { $script:queueSettings + @{ buildModes = @('Default'); runNumberOffset = 0 } }
+        Mock ReadSettings -ModuleName DownloadProjectDependencies { $script:queueSettings + @{ buildModes = @('Default') } }
         Mock GetArtifactsFromWorkflowRun -ModuleName DownloadProjectDependencies {} -ParameterFilter { $projects -eq 'OtherCountry' }
         Test-MergeQueueBaselineArtifacts @queueParameters | Should -BeFalse
         Should -Invoke DownloadArtifact -ModuleName DownloadProjectDependencies -Times 0 -Exactly
     }
 
-    It 'skips absent app IDs but still rejects a newer package that is present' {
-        New-Item (Join-Path $TestDrive 'P\NewApp') -ItemType Directory -Force | Out-Null
-        '{"id":"missing-id","version":"1.0.0.0"}' | Set-Content (Join-Path $TestDrive 'P\NewApp\app.json') -Encoding UTF8
-        $queueSettings.appFolders = @('NewApp', 'App')
-        Mock Get-AlAppManifest -ModuleName DownloadProjectDependencies { @{ id = 'app-id'; version = '1.0.2147483647.21' } }
-        Test-MergeQueueBaselineArtifacts @queueParameters | Should -BeFalse
-        $queueSettings.appRevision = 22
-        Test-MergeQueueBaselineArtifacts @queueParameters | Should -BeTrue
-    }
-
-    It 'validates dependency packages using their supported build mode and version settings' {
+    It 'checks dependency artifacts using their supported build mode' {
         $queueParameters.projectDependencies = @{ P = @('OtherCountry') }
         $queueParameters.buildMode = 'Clean'
         $script:dependencySettings = $queueSettings.Clone()
         $script:dependencySettings.buildModes = @('Default')
-        $script:dependencySettings.runNumberOffset = 0
-        New-Item (Join-Path $TestDrive 'OtherCountry\App') -ItemType Directory -Force | Out-Null
-        Copy-Item (Join-Path $TestDrive 'P\App\app.json') (Join-Path $TestDrive 'OtherCountry\App\app.json')
         Mock ReadSettings -ModuleName DownloadProjectDependencies { $script:dependencySettings.Clone() }
         Test-MergeQueueBaselineArtifacts @queueParameters | Should -BeTrue
         Should -Invoke GetArtifactsFromWorkflowRun -ModuleName DownloadProjectDependencies -Times 1 -Exactly -ParameterFilter { $workflowRun -eq '42' -and $projects -eq 'OtherCountry' -and $mask -eq 'Apps' }
@@ -119,51 +98,15 @@ Describe "Merge-queue baseline artifact eligibility" {
         Should -Invoke GetArtifactsFromWorkflowRun -ModuleName DownloadProjectDependencies -Times 1 -Exactly -ParameterFilter { $mask -eq 'TestApps' }
     }
 
-    It 'cleans up package validation downloads and leaves consumption to the existing artifact helpers' {
-        $script:validationFolder = Join-Path $TestDrive 'validation'
-        Mock NewTemporaryFolder -ModuleName DownloadProjectDependencies {
-            (New-Item $script:validationFolder -ItemType Directory).FullName
-        }
-        Test-MergeQueueBaselineArtifacts @queueParameters | Should -BeTrue
-        Test-Path -LiteralPath $script:validationFolder | Should -BeFalse
-        Should -Invoke DownloadArtifact -ModuleName DownloadProjectDependencies -Times 1 -Exactly -ParameterFilter { $artifact.name -eq 'P-Apps' -and $unpack }
-        Should -Invoke DownloadArtifact -ModuleName DownloadProjectDependencies -Times 0 -Exactly -ParameterFilter { $artifact.name -like '*BuildOutput' }
-    }
-
     It 'rejects ambiguous warning reference artifacts' {
         Mock GetArtifactsFromWorkflowRun -ModuleName DownloadProjectDependencies { @(@{ id = 1 }, @{ id = 2 }) } -ParameterFilter { $mask -eq 'BuildOutput' }
         Test-MergeQueueBaselineArtifacts @queueParameters | Should -BeFalse
         Should -Invoke DownloadArtifact -ModuleName DownloadProjectDependencies -Times 0 -Exactly
     }
 
-    It 'propagates manifest inspection failures rather than silently accepting or switching baselines' {
-        Mock Get-AlAppManifest -ModuleName DownloadProjectDependencies { throw 'Manifest inspection failed' }
-        { Test-MergeQueueBaselineArtifacts @queueParameters } | Should -Throw 'Manifest inspection failed'
-    }
-
-    It 'rejects a newer package on an old PR rerun, but accepts a lower queue offset' {
-        Mock Get-AlAppManifest -ModuleName DownloadProjectDependencies { @{ id = 'app-id'; version = '1.0.2147483647.21' } }
-        Test-MergeQueueBaselineArtifacts @queueParameters | Should -BeFalse
-        $queueSettings.appRevision = 60020
-        Test-MergeQueueBaselineArtifacts @queueParameters | Should -BeTrue
-    }
-
-    It 'allows absent app IDs and propagates unexpected download failures' {
-        Mock Get-AlAppManifest -ModuleName DownloadProjectDependencies { @{ id = 'other-id'; version = '1.0.2147483647.19' } }
-        Test-MergeQueueBaselineArtifacts @queueParameters | Should -BeTrue
-        Mock DownloadArtifact -ModuleName DownloadProjectDependencies { throw 'Download failed' }
-        { Test-MergeQueueBaselineArtifacts @queueParameters } | Should -Throw 'Download failed'
-    }
-
-    It 'does not let an older duplicate package hide a newer incompatible version' {
-        Set-Content (Join-Path $TestDrive 'packages\older.app') '' -Encoding UTF8
-        $script:manifestRead = 0
-        Mock Get-AlAppManifest -ModuleName DownloadProjectDependencies {
-            $script:manifestRead++
-            if ($script:manifestRead -eq 1) { return @{ id = 'app-id'; version = '1.0.2147483647.21' } }
-            @{ id = 'app-id'; version = '1.0.2147483647.19' }
-        }
-        Test-MergeQueueBaselineArtifacts @queueParameters | Should -BeFalse
+    It 'propagates artifact lookup errors instead of treating them as ineligibility' {
+        Mock GetArtifactsFromWorkflowRun -ModuleName DownloadProjectDependencies { throw 'Artifact lookup failed' }
+        { Test-MergeQueueBaselineArtifacts @queueParameters } | Should -Throw 'Artifact lookup failed'
     }
 }
 
