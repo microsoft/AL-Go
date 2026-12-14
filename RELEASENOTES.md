@@ -65,10 +65,6 @@ Optional repository settings below show the defaults; ordinary deployments need 
 
 ## v10.1
 
-### Merge-queue branch conditions
-
-Merge-group builds now evaluate branch-conditioned settings against the event's target branch rather than the temporary queue branch, while retaining the `merge_group` trigger. Conditions targeting queue-ref names must instead use `triggers: ["merge_group"]`.
-
 ### Merge-queue baselines for PR validation (preview)
 
 The optional `incrementalBuilds.useMergeQueueBaseline` setting (default `false`) lets PR app-level incremental builds reuse successful merge-queue artifacts on the exact parent of the tested merge, with per-project/build-mode fallback to CI/CD. Maintainers are responsible for compatible queue/PR compilation inputs, including historical queue artifacts; AL-Go does not fingerprint settings. Actual package versions are checked and validated downloads are reused within the job. CI/CD and shipping artifacts remain unchanged. See [eligibility and preview limitations](Scenarios/settings.md#merge-queue-baselines-preview).

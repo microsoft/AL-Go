@@ -105,7 +105,7 @@ The job keeps its existing CI/CD baseline if no matching run is available within
 
 **Maintainer-owned compatibility requirement:** enable this setting only when queue and PR builds use compatible compiler/BC artifacts, effective compilation settings (including branch-, trigger- and user-conditioned settings and external variables), dependencies and custom hooks for each reused project/build mode. AL-Go does not fingerprint or compare those inputs; exact source SHA and package-version checks do not prove compatibility. Queue builds must produce complete apps and warning output for reused dimensions; leave `incrementalBuilds.onMerge_Group` disabled to avoid partial warning references.
 
-Existing queue artifacts remain eligible without new markers. In particular, artifacts produced **before the merge-group target-branch settings fix** may have evaluated branch conditions against the temporary queue ref rather than the target branch. Maintainers must verify their compatibility too, or keep the feature disabled until incompatible historical artifacts have expired or been removed. Different matrix `projects` lists are allowed, but every dependency needed by a selected job must still have usable artifacts for its supported build mode.
+Existing queue artifacts remain eligible without new markers. Branch-condition behavior is unchanged: `pull_request` uses the target branch, whereas `merge_group` uses the temporary queue ref. Conditions such as `branches: ["main"]` can therefore resolve differently, even for the same source commit. Maintainers must ensure compatible compilation inputs for both events, including historical artifacts, before opting in; otherwise keep the feature disabled until incompatible artifacts have expired or been removed. Different matrix `projects` lists are allowed, but every dependency needed by a selected job must still have usable artifacts for its supported build mode.
 
 Validated artifacts are downloaded once and retained under the job's runner temporary directory for dependency fallback, unmodified-app reuse and warning comparison. The runner clears that directory at job end. Missing local archives or warning references fail explicitly instead of silently switching baselines or skipping warning checks. Package versions are still read through AlTool (including its initial resolution/installation); no run-number-only approximation replaces the package checks. API, download, corrupt archive and tool errors remain explicit failures, not silent CI/CD fallback.
 
@@ -209,7 +209,7 @@ to your [project settings file](#where-are-the-settings-located) will ensure tha
 - **repositories** settings will be applied to repositories matching the patterns
 - **projects** settings will be applied to projects matching the patterns
 - **buildModes** settings will be applied when building with buildModes matching the patterns
-- **branches** settings will be applied to branches matching the patterns. For `pull_request` and `merge_group`, conditions use the target branch (for merge groups, `merge_group.base_ref` from the event payload), not the temporary merge/queue ref. The trigger remains `pull_request` or `merge_group`, respectively.
+- **branches** settings will be applied to branches matching the patterns
 - **workflows** settings will be applied to workflows matching the patterns
 - **users** settings will be applied for users matching the patterns
 - **triggers** settings will be applied when `GITHUB_EVENT_NAME` matches values (for example `push`, `pull_request`, `schedule`, `workflow_dispatch`)
