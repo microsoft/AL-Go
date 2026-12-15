@@ -1,3 +1,7 @@
+### Project-level fullBuildPatterns select the project in incremental builds
+
+When `fullBuildPatterns` is set in a project's `.AL-Go/settings.json`, a change that matches one of those patterns now also selects that project for an incremental build. Previously, a project was selected only when the change was inside one of its app, test or `.AL-Go` folders. Once the project is selected, all of its apps are rebuilt, as before. Other projects are only built when they depend on it. To force a build of every project, set `fullBuildPatterns` in the repository settings instead. See [fullBuildPatterns](https://aka.ms/ALGoSettings#fullbuildpatterns).
+
 ### AL-Go settings schema
 
 The settings schema now recognizes `enableAppSourceCop`, `enablePerTenantExtensionCop`, `CICDPushBranches`, `CICDPullRequestBranches`, `BcContainerHelperVersion`, `trustedNuGetFeeds`, `ConditionalSettings`, `workflowSchedule`, and `workflowConcurrency`.

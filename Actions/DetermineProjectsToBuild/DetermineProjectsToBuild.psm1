@@ -87,6 +87,15 @@ function ShouldBuildProject {
         return $true
     }
 
+    # Changes matching the project's own fullBuildPatterns (repo-relative) also select the project
+    $projectSettings = ReadSettings -baseFolder $baseFolder -project $project -workflowName "CI/CD"
+    foreach($pattern in $projectSettings.fullBuildPatterns) {
+        if ($modifiedFiles -like (Join-Path $baseFolder $pattern)) {
+            Write-Host "Modified files match fullBuildPatterns '$pattern' for project $project"
+            return $true
+        }
+    }
+
     Write-Host "No modified files found for project $project. Not building project $project"
     return $false
 }
