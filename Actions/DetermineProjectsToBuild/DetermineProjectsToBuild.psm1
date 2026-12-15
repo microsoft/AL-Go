@@ -570,7 +570,7 @@ function Get-UnmodifiedAppsFromBaselineWorkflowRun {
 .OUTPUTS
     Plan containing full-build status, modified files, projects, dependencies and build order.
 #>
-function Get-BaselineBuildPlan {
+function Get-IncrementalBuildInfo {
     param(
         [string] $baseFolder,
         [string] $baselineWorkflowSHA,
@@ -666,8 +666,8 @@ function Get-MergeQueueBaseline {
     }
     $candidate = FindSuccessfulMergeQueueRun -token $token -headSHA $targetCommitSHA -retention $settings.incrementalBuilds.retentionDays
     if (!$candidate) { return }
-    $plan = Get-BaselineBuildPlan -baseFolder $baseFolder -baselineWorkflowSHA $candidate.head_sha -buildAllProjects $false -maxBuildDepth $maxBuildDepth
-    if (!(Test-MergeQueueBaselineArtifacts -candidate $candidate -token $token -baseFolder $baseFolder -buildOrder $plan.buildOrder -projectDependencies $plan.projectDependencies)) {
+    $incrementalBuildInfo = Get-IncrementalBuildInfo -baseFolder $baseFolder -baselineWorkflowSHA $candidate.head_sha -buildAllProjects $false -maxBuildDepth $maxBuildDepth
+    if (!(Test-MergeQueueBaselineArtifacts -candidate $candidate -token $token -baseFolder $baseFolder -buildOrder $incrementalBuildInfo.buildOrder -projectDependencies $incrementalBuildInfo.projectDependencies)) {
         OutputNotice "Merge-group artifacts do not cover the build plan; recomputing with the CI/CD baseline."
         return
     }
