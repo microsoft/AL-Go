@@ -646,7 +646,8 @@ function Test-UseMergeQueueBaseline {
 .PARAMETER maxBuildDepth
     Maximum supported dependency depth; zero leaves it unrestricted.
 .OUTPUTS
-    A runId/sha/plan hashtable, or nothing so the caller can plan against CI/CD.
+    A runId/sha hashtable, or nothing so the caller can select CI/CD.
+    Candidate planning is only for validation; the caller uses its normal planning flow.
     Lookup and availability errors propagate.
 #>
 function Get-MergeQueueBaseline {
@@ -670,7 +671,7 @@ function Get-MergeQueueBaseline {
         OutputNotice "Merge-group artifacts do not cover the build plan; recomputing with the CI/CD baseline."
         return
     }
-    return @{ runId = $candidate.id; sha = $candidate.head_sha; plan = $plan }
+    return @{ runId = $candidate.id; sha = $candidate.head_sha }
 }
 
 <#

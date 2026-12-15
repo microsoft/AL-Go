@@ -120,7 +120,7 @@ Describe "Workflow baseline selection outputs" {
         Mock FindSuccessfulMergeQueueRun -ModuleName DetermineProjectsToBuild { @{ id = 42; head_sha = 'queue-sha' } }
         Mock FindLatestSuccessfulCICDRun { 123, 'cicd-sha' }
         Mock Get-ModifiedFiles -ModuleName DetermineProjectsToBuild { if ($baselineSHA -eq 'queue-sha') { @('P/app.al') } else { @('Q/app.al') } }
-        Mock Get-ModifiedFiles { @('Q/app.al') }
+        Mock Get-ModifiedFiles { if ($baselineSHA -eq 'queue-sha') { @('P/app.al') } else { @('Q/app.al') } }
         Mock Get-ProjectsToBuild -ModuleName DetermineProjectsToBuild {
             $all = @('P', 'Q', 'Unrelated')
             $modified = @($modifiedFiles | ForEach-Object { ($_ -split '/')[0] } | Select-Object -Unique)
@@ -134,7 +134,7 @@ Describe "Workflow baseline selection outputs" {
             $all = @('P', 'Q', 'Unrelated')
             $modified = @($modifiedFiles | ForEach-Object { ($_ -split '/')[0] } | Select-Object -Unique)
             $selected = if ($buildAllProjects) { $all } else { $modified }
-            return $all, $modified, @($selected), @{ Q = @('OtherDependency') }, @(@{ buildDimensions = @($selected | ForEach-Object { @{ project = $_; buildMode = 'Default' } }) })
+            return $all, $modified, @($selected), @{ P = @('Dependency'); Q = @('OtherDependency') }, @(@{ buildDimensions = @($selected | ForEach-Object { @{ project = $_; buildMode = 'Default' } }) })
         }
         Mock Trace-Information {}
     }
@@ -142,15 +142,17 @@ Describe "Workflow baseline selection outputs" {
         foreach ($name in $savedEnvironment.Keys) { [Environment]::SetEnvironmentVariable($name, $savedEnvironment[$name]) }
     }
 
-    It 'publishes the selected queue pair through existing outputs with its own project plan' {
+    It 'publishes the selected queue pair through the common planning flow and existing outputs' {
         . $runAction
         $output = Get-Content $env:GITHUB_OUTPUT -Encoding UTF8
         $output | Should -Contain 'BaselineWorkflowRunId=42'
         $output | Should -Contain 'BaselineWorkflowSHA=queue-sha'
         $projectsToBuild | Should -Be @('P')
         Should -Invoke FindLatestSuccessfulCICDRun -Times 0 -Exactly
-        Should -Invoke Get-ModifiedFiles -Times 0 -Exactly
-        Should -Invoke Get-ProjectsToBuild -Times 0 -Exactly
+        Should -Invoke Get-ModifiedFiles -Times 1 -Exactly -ParameterFilter { $baselineSHA -eq 'queue-sha' }
+        Should -Invoke Get-ProjectsToBuild -Times 1 -Exactly -ParameterFilter { $modifiedFiles -contains 'P/app.al' }
+        Should -Invoke Get-ModifiedFiles -ModuleName DetermineProjectsToBuild -Times 1 -Exactly -ParameterFilter { $baselineSHA -eq 'queue-sha' }
+        Should -Invoke Get-ProjectsToBuild -ModuleName DetermineProjectsToBuild -Times 1 -Exactly
         Should -Invoke FindSuccessfulMergeQueueRun -ModuleName DetermineProjectsToBuild -Times 1 -Exactly -ParameterFilter { $headSHA -eq 'queue-sha' -and $retention -eq 7 }
         Should -Invoke Test-MergeQueueBaselineArtifacts -ModuleName DetermineProjectsToBuild -Times 1 -Exactly -ParameterFilter { $buildOrder[0].buildDimensions[0].project -eq 'P' -and $projectDependencies.P -contains 'Dependency' }
     }
@@ -187,12 +189,15 @@ Describe "Workflow baseline selection outputs" {
         $projectsToBuild | Should -Be @('Q')
         $baselineWorkflowRunId | Should -Be 123
         $baselineWorkflowSHA | Should -Be 'cicd-sha'
+        Should -Invoke Get-ModifiedFiles -Times 1 -Exactly -ParameterFilter { $baselineSHA -eq 'cicd-sha' }
+        Should -Invoke Get-ProjectsToBuild -Times 1 -Exactly -ParameterFilter { $modifiedFiles -contains 'Q/app.al' }
         Should -Invoke Test-MergeQueueBaselineArtifacts -ModuleName DetermineProjectsToBuild -Times 0 -Exactly
     }
 
     It 'accepts a fully covered full-build-pattern plan without a CI/CD baseline' {
         Mock FindLatestSuccessfulCICDRun { 0, '' }
         Mock Get-ModifiedFiles -ModuleName DetermineProjectsToBuild { @('shared/file.ps1') }
+        Mock Get-ModifiedFiles { @('shared/file.ps1') }
         . $runAction
         $buildAllProjects | Should -BeTrue
         $projectsToBuild | Should -HaveCount 3
@@ -250,11 +255,12 @@ Describe "Workflow baseline selection outputs" {
         Test-Path $env:GITHUB_OUTPUT | Should -BeFalse
     }
 
-    It 'returns the queue pair and its validated plan without publishing outputs or finding CI/CD' {
+    It 'returns only the queue pair after validating its internal plan' {
         $selected = Get-MergeQueueBaseline -token 'dummy' -baseFolder $TestDrive -settings ($env:Settings | ConvertFrom-Json)
         $selected.runId | Should -Be 42
         $selected.sha | Should -Be 'queue-sha'
-        $selected.plan.projectsToBuild | Should -Be @('P')
+        $selected.Keys | Should -HaveCount 2
+        $selected.ContainsKey('plan') | Should -BeFalse
         Test-Path $env:GITHUB_OUTPUT | Should -BeFalse
         Should -Invoke FindLatestSuccessfulCICDRun -Times 0 -Exactly
         Should -Invoke Get-ProjectsToBuild -ModuleName DetermineProjectsToBuild -Times 1 -Exactly

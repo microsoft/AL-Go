@@ -47,10 +47,6 @@ if(-not $buildAllProjects) {
         OutputNotice -message "Unable to locate a successful CI/CD run for branch $targetBranch, newer than $($settings.incrementalBuilds.retentionDays) days, building all projects"
         $buildAllProjects = $true
     }
-    elseif ($mergeQueueBaseline) {
-        $modifiedFiles = $mergeQueueBaseline.plan.modifiedFiles
-        $buildAllProjects = $mergeQueueBaseline.plan.buildAllProjects
-    }
     else {
         Write-Host "::group::Get Modified Files"
         try {
@@ -65,7 +61,7 @@ if(-not $buildAllProjects) {
     }
 }
 
-if (-not $buildAllProjects -and !$mergeQueueBaseline) {
+if (-not $buildAllProjects) {
     Write-Host "::group::Determine Incremental Build"
     $buildAllProjects = Get-BuildAllProjects -modifiedFiles $modifiedFiles -baseFolder $baseFolder
     Write-Host "::endgroup::"
@@ -75,16 +71,7 @@ if (-not $buildAllProjects -and !$mergeQueueBaseline) {
 # buildAllProjects is set to true if we are to build all projects
 # publishSkippedProjects is set to true if we are to publish artifacts for skipped projects (meaning we are still going through the build process for all projects, just not building)
 Write-Host "::group::Get Projects To Build"
-if ($mergeQueueBaseline) {
-    $allProjects = $mergeQueueBaseline.plan.allProjects
-    $modifiedProjects = $mergeQueueBaseline.plan.modifiedProjects
-    $projectsToBuild = $mergeQueueBaseline.plan.projectsToBuild
-    $projectDependencies = $mergeQueueBaseline.plan.projectDependencies
-    $buildOrder = $mergeQueueBaseline.plan.buildOrder
-}
-else {
-    $allProjects, $modifiedProjects, $projectsToBuild, $projectDependencies, $buildOrder = Get-ProjectsToBuild -baseFolder $baseFolder -buildAllProjects ($buildAllProjects -or $publishSkippedProjects) -modifiedFiles $modifiedFiles -maxBuildDepth $maxBuildDepth
-}
+$allProjects, $modifiedProjects, $projectsToBuild, $projectDependencies, $buildOrder = Get-ProjectsToBuild -baseFolder $baseFolder -buildAllProjects ($buildAllProjects -or $publishSkippedProjects) -modifiedFiles $modifiedFiles -maxBuildDepth $maxBuildDepth
 if ($buildAllProjects) {
     $skippedProjects = @()
 }
