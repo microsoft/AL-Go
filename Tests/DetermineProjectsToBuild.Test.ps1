@@ -87,7 +87,8 @@ Describe "Merge-queue artifact coverage for a build plan" {
 Describe "Merge-queue artifact inventory request count" {
     BeforeAll {
         . (Join-Path $PSScriptRoot '../Actions/AL-Go-Helper.ps1')
-        Import-Module (Join-Path $PSScriptRoot '../Actions/DetermineProjectsToBuild/DetermineProjectsToBuild.psm1') -DisableNameChecking
+        # Earlier suites reload Github-Helper; refresh the parent so its nested calls use the mocked instance.
+        Import-Module (Join-Path $PSScriptRoot '../Actions/DetermineProjectsToBuild/DetermineProjectsToBuild.psm1') -DisableNameChecking -Force
     }
     It 'lists 300 artifacts once for <dimensionCount> dimensions rather than once per mask' -TestCases @(
         @{ dimensionCount = 1 }, @{ dimensionCount = 100 }
