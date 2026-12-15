@@ -1,5 +1,245 @@
 ﻿Import-Module (Join-Path $PSScriptRoot 'TestActionsHelper.psm1') -Force
 
+Describe "Merge-queue artifact coverage for a build plan" {
+    BeforeAll {
+        . (Join-Path $PSScriptRoot '../Actions/AL-Go-Helper.ps1')
+        Import-Module (Join-Path $PSScriptRoot '../Actions/DetermineProjectsToBuild/DetermineProjectsToBuild.psm1') -DisableNameChecking
+    }
+    BeforeEach {
+        $savedEnvironment = @{}
+        foreach ($name in @('GITHUB_API_URL', 'GITHUB_REPOSITORY')) {
+            $savedEnvironment[$name] = [Environment]::GetEnvironmentVariable($name)
+        }
+        $env:GITHUB_API_URL = 'https://api.github.com'
+        $env:GITHUB_REPOSITORY = 'test/repo'
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseDeclaredVarsMoreThanAssignments', 'parameters', Justification = 'Pester fixture shared with test cases.')]
+        $parameters = @{
+            candidate = @{ id = 42 }; token = 'dummy'; baseFolder = $TestDrive
+            buildOrder = @(@{ buildDimensions = @(@{ project = 'P'; buildMode = 'Clean' }, @{ project = 'Q'; buildMode = 'Default' }) })
+            projectDependencies = @{ P = @('Dependency', 'Transitive'); Q = @('Dependency', 'Transitive'); Unrelated = @('Absent') }
+        }
+        Mock ReadSettings -ModuleName DetermineProjectsToBuild {
+            @{ appFolders = @('App'); testFolders = @(); bcptTestFolders = @(); buildModes = @('Default'); doNotBuildTests = $false; generateDependencyArtifact = $false }
+        }
+        Mock ResolveProjectFolders -ModuleName DetermineProjectsToBuild {}
+        Mock GetArtifactsFromWorkflowRun -ModuleName DetermineProjectsToBuild { @{ id = 1 } }
+        Mock DownloadArtifact -ModuleName DetermineProjectsToBuild { throw 'Availability must not download packages' }
+    }
+    AfterEach {
+        foreach ($name in $savedEnvironment.Keys) { [Environment]::SetEnvironmentVariable($name, $savedEnvironment[$name]) }
+    }
+
+    It 'checks only planned dimensions and transitive dependencies, deduplicating Default-mode fallback' {
+        Test-MergeQueueBaselineArtifacts @parameters | Should -BeTrue
+        Should -Invoke GetArtifactsFromWorkflowRun -ModuleName DetermineProjectsToBuild -Times 6 -Exactly
+        Should -Invoke GetArtifactsFromWorkflowRun -ModuleName DetermineProjectsToBuild -Times 1 -Exactly -ParameterFilter { $projects -eq 'P' -and $mask -eq 'CleanBuildOutput' }
+        Should -Invoke GetArtifactsFromWorkflowRun -ModuleName DetermineProjectsToBuild -Times 1 -Exactly -ParameterFilter { $projects -eq 'Dependency' -and $mask -eq 'Apps' }
+        Should -Invoke GetArtifactsFromWorkflowRun -ModuleName DetermineProjectsToBuild -Times 1 -Exactly -ParameterFilter { $projects -eq 'Transitive' -and $mask -eq 'Apps' }
+        Should -Invoke GetArtifactsFromWorkflowRun -ModuleName DetermineProjectsToBuild -Times 0 -Exactly -ParameterFilter { $projects -in @('Unrelated', 'Absent') -or $mask -like '*TestApps' }
+        Should -Invoke DownloadArtifact -ModuleName DetermineProjectsToBuild -Times 0 -Exactly
+    }
+
+    It 'also requires warning output when a dependency is itself a planned build dimension' {
+        $parameters.buildOrder[0].buildDimensions += @{ project = 'Dependency'; buildMode = 'Default' }
+        Test-MergeQueueBaselineArtifacts @parameters | Should -BeTrue
+        Should -Invoke GetArtifactsFromWorkflowRun -ModuleName DetermineProjectsToBuild -Times 1 -Exactly -ParameterFilter { $projects -eq 'Dependency' -and $mask -eq 'Apps' }
+        Should -Invoke GetArtifactsFromWorkflowRun -ModuleName DetermineProjectsToBuild -Times 1 -Exactly -ParameterFilter { $projects -eq 'Dependency' -and $mask -eq 'BuildOutput' }
+    }
+
+    It 'rejects missing, expired or ambiguous required artifacts: <project>/<mask>' -TestCases @(
+        @{ project = 'P'; mask = 'CleanApps'; count = 0 },
+        @{ project = 'P'; mask = 'CleanBuildOutput'; count = 2 },
+        @{ project = 'Transitive'; mask = 'Apps'; count = 0 }
+    ) {
+        param($project, $mask, $count)
+        $script:missingProject = $project
+        $script:missingMask = $mask
+        $script:artifactCount = $count
+        Mock GetArtifactsFromWorkflowRun -ModuleName DetermineProjectsToBuild {
+            if ($projects -eq $script:missingProject -and $mask -eq $script:missingMask) {
+                if ($script:artifactCount -eq 2) { @(@{ id = 1 }, @{ id = 2 }) }
+            }
+            else { @{ id = 1 } }
+        }
+        Test-MergeQueueBaselineArtifacts @parameters | Should -BeFalse
+    }
+
+    It 'uses test-only/root project naming and requires generated dependency artifacts' {
+        $parameters.buildOrder = @(@{ buildDimensions = @(@{ project = '.'; buildMode = 'Default' }) })
+        $parameters.projectDependencies = @{}
+        Mock ReadSettings -ModuleName DetermineProjectsToBuild {
+            @{ appFolders = @(); testFolders = @('Tests'); bcptTestFolders = @(); buildModes = @('Default'); doNotBuildTests = $false; generateDependencyArtifact = $true }
+        }
+        Test-MergeQueueBaselineArtifacts @parameters | Should -BeTrue
+        Should -Invoke GetArtifactsFromWorkflowRun -ModuleName DetermineProjectsToBuild -Times 3 -Exactly -ParameterFilter { $projects -eq 'repo' -and $mask -in @('TestApps', 'Dependencies', 'BuildOutput') }
+    }
+
+    It 'accepts an empty build plan without checking unrelated artifacts and propagates lookup errors otherwise' {
+        $parameters.buildOrder = @(@{ buildDimensions = @() })
+        Test-MergeQueueBaselineArtifacts @parameters | Should -BeTrue
+        Should -Invoke GetArtifactsFromWorkflowRun -ModuleName DetermineProjectsToBuild -Times 0 -Exactly
+        $parameters.buildOrder = @(@{ buildDimensions = @(@{ project = 'P'; buildMode = 'Default' }) })
+        Mock GetArtifactsFromWorkflowRun -ModuleName DetermineProjectsToBuild { throw 'Artifact lookup failed' }
+        { Test-MergeQueueBaselineArtifacts @parameters } | Should -Throw 'Artifact lookup failed'
+    }
+}
+
+Describe "Workflow baseline selection outputs" {
+    BeforeAll {
+        . (Join-Path $PSScriptRoot '../Actions/AL-Go-Helper.ps1')
+        Import-Module (Join-Path $PSScriptRoot '../Actions/DetermineProjectsToBuild/DetermineProjectsToBuild.psm1') -DisableNameChecking
+        Import-Module (Join-Path $PSScriptRoot '../Actions/TelemetryHelper.psm1') -DisableNameChecking
+        $actionPath = Join-Path $PSScriptRoot '../Actions/DetermineProjectsToBuild/DetermineProjectsToBuild.Action.ps1'
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile($actionPath, [ref]$null, [ref]$null)
+        $start = ($ast.EndBlock.Statements | Where-Object { $_.Extent.Text.StartsWith('$settings =') }).Extent.StartOffset
+        # Execute the real planning/output body, excluding only module/dependency setup.
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseDeclaredVarsMoreThanAssignments', 'runAction', Justification = 'Executed by Pester test cases.')]
+        $runAction = [scriptblock]::Create(($ast.EndBlock.Statements | Where-Object { $_.Extent.StartOffset -ge $start }).Extent.Text -join "`n")
+    }
+    BeforeEach {
+        $savedEnvironment = @{}
+        foreach ($name in @('Settings', 'GITHUB_EVENT_NAME', 'GITHUB_EVENT_PATH', 'GITHUB_REF_NAME', 'GITHUB_BASE_REF', 'GITHUB_REPOSITORY', 'GITHUB_SERVER_URL', 'GITHUB_OUTPUT')) {
+            $savedEnvironment[$name] = [Environment]::GetEnvironmentVariable($name)
+        }
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseDeclaredVarsMoreThanAssignments', 'baseFolder', Justification = 'Consumed by the actual action body.')]
+        $baseFolder = $TestDrive
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseDeclaredVarsMoreThanAssignments', 'maxBuildDepth', Justification = 'Consumed by the actual action body.')]
+        $maxBuildDepth = 0
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseDeclaredVarsMoreThanAssignments', 'token', Justification = 'Consumed by the actual action body.')]
+        $token = 'dummy'
+        $env:GITHUB_EVENT_NAME = 'pull_request'
+        $env:GITHUB_EVENT_PATH = Join-Path $TestDrive 'event.json'
+        '{"pull_request":{"base":{"sha":"queue-sha"},"head":{"sha":"pr-head"}}}' | Set-Content $env:GITHUB_EVENT_PATH -Encoding UTF8
+        $env:GITHUB_REF_NAME = '2/merge'
+        $env:GITHUB_BASE_REF = 'main'
+        $env:GITHUB_REPOSITORY = 'test/repo'
+        $env:GITHUB_SERVER_URL = 'https://github.com'
+        $env:GITHUB_OUTPUT = Join-Path $TestDrive "$([guid]::NewGuid()).out"
+        $repoSettings = @{ incrementalBuilds = @{ onPull_Request = $true; onPush = $true; onSchedule = $true; onMerge_Group = $true; useMergeQueueBaseline = $true; mode = 'modifiedApps'; retentionDays = 7 }; fullBuildPatterns = @('shared/*') }
+        $env:Settings = $repoSettings | ConvertTo-Json -Depth 5 -Compress
+        Mock FindSuccessfulMergeQueueRun { @{ id = 42; head_sha = 'queue-sha' } }
+        Mock FindLatestSuccessfulCICDRun { 123, 'cicd-sha' }
+        Mock Get-ModifiedFiles { if ($baselineSHA -eq 'queue-sha') { @('P/app.al') } else { @('Q/app.al') } }
+        Mock Get-ProjectsToBuild {
+            $all = @('P', 'Q', 'Unrelated')
+            $modified = @($modifiedFiles | ForEach-Object { ($_ -split '/')[0] } | Select-Object -Unique)
+            $selected = if ($buildAllProjects) { $all } else { $modified }
+            $dependencies = @{ P = @('Dependency'); Q = @('OtherDependency') }
+            $order = @(@{ buildDimensions = @($selected | ForEach-Object { @{ project = $_; buildMode = 'Default' } }) })
+            return $all, $modified, @($selected), $dependencies, $order
+        }
+        Mock Test-MergeQueueBaselineArtifacts { $true }
+        Mock Trace-Information {}
+    }
+    AfterEach {
+        foreach ($name in $savedEnvironment.Keys) { [Environment]::SetEnvironmentVariable($name, $savedEnvironment[$name]) }
+    }
+
+    It 'publishes the selected queue pair through existing outputs with its own project plan' {
+        . $runAction
+        $output = Get-Content $env:GITHUB_OUTPUT -Encoding UTF8
+        $output | Should -Contain 'BaselineWorkflowRunId=42'
+        $output | Should -Contain 'BaselineWorkflowSHA=queue-sha'
+        $projectsToBuild | Should -Be @('P')
+        Should -Invoke FindLatestSuccessfulCICDRun -Times 0 -Exactly
+        Should -Invoke FindSuccessfulMergeQueueRun -Times 1 -Exactly -ParameterFilter { $headSHA -eq 'queue-sha' -and $retention -eq 7 }
+        Should -Invoke Test-MergeQueueBaselineArtifacts -Times 1 -Exactly -ParameterFilter { $buildOrder[0].buildDimensions[0].project -eq 'P' -and $projectDependencies.P -contains 'Dependency' }
+    }
+
+    It 'recomputes the entire diff/project plan on CI/CD fallback after a full queue plan is rejected' {
+        Mock Get-ModifiedFiles { if ($baselineSHA -eq 'queue-sha') { @('shared/file.ps1') } else { @('Q/app.al') } }
+        Mock Test-MergeQueueBaselineArtifacts { $false }
+        . $runAction
+        $projectsToBuild | Should -Be @('Q')
+        $buildAllProjects | Should -BeFalse
+        Get-Content $env:GITHUB_OUTPUT -Encoding UTF8 | Should -Contain 'BaselineWorkflowRunId=123'
+        Get-Content $env:GITHUB_OUTPUT -Encoding UTF8 | Should -Contain 'BaselineWorkflowSHA=cicd-sha'
+        Should -Invoke Get-ModifiedFiles -Times 1 -Exactly -ParameterFilter { $baselineSHA -eq 'queue-sha' }
+        Should -Invoke Get-ModifiedFiles -Times 1 -Exactly -ParameterFilter { $baselineSHA -eq 'cicd-sha' }
+        Should -Invoke Get-ProjectsToBuild -Times 1 -Exactly -ParameterFilter { $buildAllProjects }
+        Should -Invoke Get-ProjectsToBuild -Times 1 -Exactly -ParameterFilter { !$buildAllProjects -and $modifiedFiles -contains 'Q/app.al' }
+        Should -Invoke Test-MergeQueueBaselineArtifacts -Times 1 -Exactly -ParameterFilter { $buildOrder[0].buildDimensions.Count -eq 3 }
+    }
+
+    It 'keeps existing full-build behavior when neither baseline exists' {
+        Mock FindSuccessfulMergeQueueRun {}
+        Mock FindLatestSuccessfulCICDRun { 0, '' }
+        . $runAction
+        $buildAllProjects | Should -BeTrue
+        $projectsToBuild | Should -HaveCount 3
+        Get-Content $env:GITHUB_OUTPUT -Encoding UTF8 | Should -Contain 'BaselineWorkflowRunId=0'
+        Should -Invoke Get-ModifiedFiles -Times 0 -Exactly
+        Should -Invoke Test-MergeQueueBaselineArtifacts -Times 0 -Exactly
+    }
+
+    It 'uses the CI/CD plan when no queue candidate exists' {
+        Mock FindSuccessfulMergeQueueRun {}
+        . $runAction
+        $projectsToBuild | Should -Be @('Q')
+        $baselineWorkflowRunId | Should -Be 123
+        $baselineWorkflowSHA | Should -Be 'cicd-sha'
+        Should -Invoke Test-MergeQueueBaselineArtifacts -Times 0 -Exactly
+    }
+
+    It 'accepts a fully covered full-build-pattern plan without a CI/CD baseline' {
+        Mock FindLatestSuccessfulCICDRun { 0, '' }
+        Mock Get-ModifiedFiles { @('shared/file.ps1') }
+        . $runAction
+        $buildAllProjects | Should -BeTrue
+        $projectsToBuild | Should -HaveCount 3
+        $baselineWorkflowRunId | Should -Be 42
+        Should -Invoke Test-MergeQueueBaselineArtifacts -Times 1 -Exactly -ParameterFilter { $buildOrder[0].buildDimensions.Count -eq 3 }
+        Should -Invoke FindLatestSuccessfulCICDRun -Times 0 -Exactly
+    }
+
+    It 'discards the candidate plan and builds everything if fallback has no CI/CD run' {
+        Mock Test-MergeQueueBaselineArtifacts { $false }
+        Mock FindLatestSuccessfulCICDRun { 0, '' }
+        . $runAction
+        $baselineWorkflowRunId | Should -Be 0
+        $baselineWorkflowSHA | Should -Be ''
+        $buildAllProjects | Should -BeTrue
+        $projectsToBuild | Should -HaveCount 3
+        $modifiedFiles | Should -BeNullOrEmpty
+        $skippedProjects | Should -BeNullOrEmpty
+    }
+
+    It 'does not try queue selection for <case>' -TestCases @(
+        @{ case = 'disabled' }, @{ case = 'omitted' }, @{ case = 'full-build' }, @{ case = 'modifiedProjects' },
+        @{ case = 'push' }, @{ case = 'schedule' }, @{ case = 'merge_group' }, @{ case = 'pull_request_target' }
+    ) {
+        param($case)
+        switch ($case) {
+            'disabled' { $repoSettings.incrementalBuilds.useMergeQueueBaseline = $false }
+            'omitted' { $repoSettings.incrementalBuilds.Remove('useMergeQueueBaseline') }
+            'full-build' { $repoSettings.incrementalBuilds.onPull_Request = $false }
+            'modifiedProjects' { $repoSettings.incrementalBuilds.mode = $case }
+            default { $env:GITHUB_EVENT_NAME = $case }
+        }
+        $env:Settings = $repoSettings | ConvertTo-Json -Depth 5 -Compress
+        . $runAction
+        Should -Invoke FindSuccessfulMergeQueueRun -Times 0 -Exactly
+        Should -Invoke Test-MergeQueueBaselineArtifacts -Times 0 -Exactly
+    }
+
+    It 'falls back without an unfiltered query if the event base is missing' {
+        '{"pull_request":{}}' | Set-Content $env:GITHUB_EVENT_PATH -Encoding UTF8
+        . $runAction
+        $baselineWorkflowRunId | Should -Be 123
+        Should -Invoke FindSuccessfulMergeQueueRun -Times 0 -Exactly
+    }
+
+    It 'propagates <stage> errors without publishing a successful fallback' -TestCases @(
+        @{ stage = 'lookup' }, @{ stage = 'availability' }
+    ) {
+        param($stage)
+        if ($stage -eq 'lookup') { Mock FindSuccessfulMergeQueueRun { throw 'Lookup failed' } }
+        else { Mock Test-MergeQueueBaselineArtifacts { throw 'Availability failed' } }
+        { . $runAction } | Should -Throw '*failed'
+        Test-Path $env:GITHUB_OUTPUT | Should -BeFalse
+    }
+}
+
 Describe "Get-ProjectsToBuild" {
     BeforeAll {
         . (Join-Path -Path $PSScriptRoot -ChildPath "../Actions/AL-Go-Helper.ps1" -Resolve)
@@ -1387,53 +1627,6 @@ Describe "Get-UnmodifiedAppsFromBaselineWorkflowRun" {
         Mock Write-Host { $null = $script:capturedOutput.Add($Object) } -ModuleName 'DetermineProjectsToBuild'
     }
 
-    It 'keeps a queue baseline with a missing app and reuses only the existing app by its actual package filename' {
-        Import-Module (Join-Path $PSScriptRoot '../Actions/DownloadProjectDependencies/DownloadProjectDependencies.psm1') -DisableNameChecking
-        Import-Module (Join-Path $PSScriptRoot '../Actions/.Modules/CompileFromWorkspace.psm1') -DisableNameChecking
-        $repoSettings = @{ projects = @(); fullBuildPatterns = @(); powerPlatformSolutionFolder = ''; useProjectDependencies = $false }
-        New-Item "$baseFolder/.github/AL-Go-Settings.json" -ItemType File -Force -Value ($repoSettings | ConvertTo-Json) | Out-Null
-        New-Item "$baseFolder/.AL-Go/settings.json" -ItemType File -Force -Value '{"appFolders":["Existing","Missing"],"testFolders":[]}' | Out-Null
-        foreach ($name in @('Existing', 'Missing')) {
-            $app = @{ id = [guid]::NewGuid().ToString(); publisher = 'Test'; name = $name; version = '1.0.0.0'; dependencies = @() }
-            New-Item "$baseFolder/$name/app.json" -ItemType File -Force -Value ($app | ConvertTo-Json) | Out-Null
-        }
-        $env:Settings = $repoSettings | ConvertTo-Json -Compress
-        $packageName = 'Test_Existing_1.0.2147483647.19.app'
-        $package = Join-Path $baseFolder $packageName
-        Set-Content $package 'package fixture' -Encoding UTF8
-        $archive = Join-Path $baseFolder 'baseline.zip'
-        Compress-Archive -LiteralPath $package -DestinationPath $archive
-        $settings = @{ appFolders = @('Existing', 'Missing'); testFolders = @(); bcptTestFolders = @(); doNotBuildTests = $false; generateDependencyArtifact = $false }
-        Mock GetArtifactsFromWorkflowRun -ModuleName DownloadProjectDependencies { @{ id = 42; name = $mask } }
-        Mock GetArtifactsFromWorkflowRun -ModuleName DetermineProjectsToBuild { @{ id = 42; name = $mask } }
-        Mock DownloadArtifact -ModuleName DownloadProjectDependencies { throw 'Eligibility must not download packages' }
-        Mock DownloadArtifact -ModuleName DetermineProjectsToBuild {
-            $zip = Join-Path $path 'Apps.zip'
-            Copy-Item -LiteralPath $archive -Destination $zip
-            $zip
-        }
-        Test-MergeQueueBaselineArtifacts -candidate @{ id = 42 } -token 'dummy' -baseFolder $baseFolder -project '.' -buildMode 'Default' -projectDependencies @{} -settings $settings | Should -BeTrue
-        Should -Invoke DownloadArtifact -ModuleName DownloadProjectDependencies -Times 0 -Exactly
-
-        $projectFolder = $baseFolder
-        $buildArtifactFolder = Join-Path $baseFolder '.buildartifacts'
-        Get-UnmodifiedAppsFromBaselineWorkflowRun -token 'dummy' -settings $settings -baseFolder $baseFolder -project '' -baselineWorkflowRunId '42' -modifiedFiles @((Join-Path 'Missing' 'Codeunit.al')) -buildArtifactFolder $buildArtifactFolder -buildMode 'Default' -projectPath $projectFolder
-        $downloadedAppNames = @(Get-ChildItem (Join-Path $buildArtifactFolder 'Apps') -Filter '*.app' | ForEach-Object Name)
-        $downloadedAppNames | Should -Be @($packageName)
-
-        # Execute the workspace compiler's actual folder-selection statement.
-        $compileAst = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot '../Actions/CompileApps/Compile.ps1'), [ref]$null, [ref]$null)
-        $filter = $compileAst.Find({
-            param($node)
-            $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and
-            $node.Left.Extent.Text -eq '$appFoldersToBuild' -and $node.Extent.Text.Contains('Test-BaselineAppDownloaded')
-        }, $true)
-        . ([scriptblock]::Create($filter.Extent.Text))
-        @($appFoldersToBuild) | Should -HaveCount 1
-        [IO.Path]::GetFullPath((Join-Path $projectFolder $appFoldersToBuild[0])) | Should -Be (Join-Path $projectFolder 'Missing')
-        Should -Invoke GetArtifactsFromWorkflowRun -ModuleName DetermineProjectsToBuild -Times 1 -Exactly -ParameterFilter { $workflowRun -eq '42' }
-    }
-
     It 'identifies unmodified apps when appFolders reference paths above the project via ../' {
         $project = 'build/projects/MyProject'
         $projectPath = Join-Path $baseFolder $project
@@ -1568,41 +1761,36 @@ Describe "Get-ModifiedFiles" {
         [Console]::OutputEncoding | Should -Be $originalEncoding
     }
 
-    It 'uses the explicitly validated test merge only when supplied, leaving PR-head comparisons unchanged' {
-        Set-Content -Path $env:GITHUB_EVENT_PATH -Value '{"pull_request":{"head":{"sha":"source-head"}}}' -Encoding UTF8
-        $script:diffArgs = @()
-        Mock RunAndCheck {
-            if ($args -contains 'diff') { $script:diffArgs = $args }
-        } -ModuleName DetermineProjectsToBuild
-        Get-ModifiedFiles -baselineSHA $baselineSha -headSHA 'tested-merge' | Out-Null
-        $script:diffArgs[-1] | Should -Be 'tested-merge'
-        Get-ModifiedFiles -baselineSHA $baselineSha | Out-Null
-        $script:diffArgs[-1] | Should -Be 'source-head'
-    }
-
-    It 'excludes target-only changes when comparing a queue baseline with the tested merge' {
+    It 'conservatively includes target-only changes for a diverged PR head with an exact-base queue baseline' {
         Push-Location $env:GITHUB_WORKSPACE
+        $savedSettings = $env:Settings
         try {
             RunAndCheck git checkout --quiet -b feature
-            Set-Content 'feature.al' 'PR change' -Encoding UTF8
-            RunAndCheck git add feature.al
+            New-Item 'PRApp' -ItemType Directory | Out-Null
+            Set-Content 'PRApp\feature.al' 'PR change' -Encoding UTF8
+            RunAndCheck git add -A
             RunAndCheck git commit --quiet -m 'PR change'
             $prHead = RunAndCheck git rev-parse HEAD
             RunAndCheck git checkout --quiet -b target $baselineSha
-            Set-Content 'target.al' 'Already built by merge queue' -Encoding UTF8
-            RunAndCheck git add target.al
+            New-Item 'TargetApp' -ItemType Directory | Out-Null
+            Set-Content 'TargetApp\target.al' 'Target-only change' -Encoding UTF8
+            RunAndCheck git add -A
             RunAndCheck git commit --quiet -m 'Target change'
             $queueSHA = RunAndCheck git rev-parse HEAD
             RunAndCheck git merge --quiet --no-ff feature -m 'Test merge'
-            $mergeSHA = RunAndCheck git rev-parse HEAD
-            @{ pull_request = @{ head = @{ sha = $prHead } } } | ConvertTo-Json -Depth 3 | Set-Content $env:GITHUB_EVENT_PATH -Encoding UTF8
+            @{ pull_request = @{ head = @{ sha = $prHead }; base = @{ sha = $queueSHA } } } |
+                ConvertTo-Json -Depth 4 | Set-Content $env:GITHUB_EVENT_PATH -Encoding UTF8
+            $env:Settings = '{"fullBuildPatterns":["TargetApp/*"]}'
 
-            $modifiedFiles = @(Get-ModifiedFiles -baselineSHA $queueSHA -headSHA $mergeSHA)
-            $modifiedFiles | Should -HaveCount 1
-            $modifiedFiles | Should -Contain 'feature.al'
-            @(Get-ModifiedFiles -baselineSHA $queueSHA) | Should -Contain 'target.al'
+            $modifiedFiles = @(Get-ModifiedFiles -baselineSHA $queueSHA)
+            $modifiedFiles | Should -Contain (Join-Path 'PRApp' 'feature.al')
+            $modifiedFiles | Should -Contain (Join-Path 'TargetApp' 'target.al')
+            Get-BuildAllProjects -baseFolder $env:GITHUB_WORKSPACE -modifiedFiles $modifiedFiles | Should -BeTrue
+            $mergeDiff = @(RunAndCheck git diff --name-only $queueSHA HEAD)
+            $mergeDiff | Should -Be @('PRApp/feature.al')
         }
         finally {
+            $env:Settings = $savedSettings
             Pop-Location
         }
     }

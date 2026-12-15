@@ -678,7 +678,7 @@
                 "useMergeQueueBaseline": {
                     "type": "boolean",
                     "default": false,
-                    "description": "For PTE and AppSource pull_request modifiedApps builds, reuse a successful same-workflow merge_group build on the exact base SHA supplied by the PR event, with CI/CD fallback for missing, expired or ambiguous artifacts. Package consumption follows the existing build path. Maintainers must ensure compatible compilation inputs and complete queue apps and warning output. See https://aka.ms/ALGoSettings#incrementalBuilds"
+                    "description": "Repository-level opt-in for PTE and AppSource pull_request modifiedApps builds. Initialization selects one successful same-workflow merge_group run on the event's exact base SHA, with workflow-wide CI/CD fallback if required build-plan/dependency artifacts are unavailable. Both sources use the existing PR-head diff and package consumption. Maintainers must ensure compatible compilation inputs and complete queue apps and warning output. See https://aka.ms/ALGoSettings#incrementalBuilds"
                 },
                 "onSchedule": {
                     "type": "boolean"

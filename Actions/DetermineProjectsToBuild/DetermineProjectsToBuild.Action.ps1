@@ -25,50 +25,77 @@ if ($ENV:GITHUB_EVENT_NAME -eq 'pull_request') {
 Write-Host "$($ENV:GITHUB_EVENT_NAME) on $targetBranch"
 $buildAllProjects, $publishSkippedProjects = Get-BuildAllProjectsBasedOnEventAndSettings -ghEventName $ENV:GITHUB_EVENT_NAME -settings $settings
 
-$modifiedFiles = @()
-$baselineWorkflowRunId = 0 #default to 0, which means no baseline workflow run ID is set
-$baselineWorkflowSHA = ''
-if(-not $buildAllProjects) {
-    Write-Host "::group::Determine Baseline Workflow ID"
-    $baselineWorkflowRunId,$baselineWorkflowSHA = FindLatestSuccessfulCICDRun -repository $env:GITHUB_REPOSITORY -branch $targetBranch -token $token -retention $settings.incrementalBuilds.retentionDays
-    Write-Host "::endgroup::"
-
-    if (-not ($baselineWorkflowSHA -and $baselineWorkflowRunId -ne '0')) {
-        OutputNotice -message "Unable to locate a successful CI/CD run for branch $targetBranch, newer than $($settings.incrementalBuilds.retentionDays) days, building all projects"
-        $buildAllProjects = $true
+$candidate = $null
+if (!$buildAllProjects -and $env:GITHUB_EVENT_NAME -eq 'pull_request' -and
+    $settings.incrementalBuilds.PSObject.Properties.Name -contains 'useMergeQueueBaseline' -and
+    $settings.incrementalBuilds.useMergeQueueBaseline -and $settings.incrementalBuilds.mode -eq 'modifiedApps') {
+    $ghEvent = Get-Content $env:GITHUB_EVENT_PATH -Encoding UTF8 | ConvertFrom-Json | ConvertTo-HashTable -recurse
+    $targetCommitSHA = if ($ghEvent['pull_request'] -and $ghEvent['pull_request']['base']) { $ghEvent['pull_request']['base']['sha'] }
+    if ([string]::IsNullOrWhiteSpace($targetCommitSHA)) {
+        OutputNotice "PR event base SHA is missing; keeping CI/CD baseline."
     }
     else {
-        Write-Host "::group::Get Modified Files"
-        try {
-            $modifiedFiles = Get-ModifiedFiles -baselineSHA $baselineWorkflowSHA
-            OutputMessageAndArray -message "Modified files" -arrayOfStrings $modifiedFiles
-        }
-        catch {
-            OutputWarning -message "Failed to calculate modified files since $baselineWorkflowSHA, the Error was $($_.Exception.Message). Building all projects"
-            $buildAllProjects = $true
-        }
-        Write-Host "::endgroup::"
+        $candidate = FindSuccessfulMergeQueueRun -token $token -headSHA $targetCommitSHA -retention $settings.incrementalBuilds.retentionDays
     }
 }
 
-if (-not $buildAllProjects) {
-    Write-Host "::group::Determine Incremental Build"
-    $buildAllProjects = Get-BuildAllProjects -modifiedFiles $modifiedFiles -baseFolder $baseFolder
-    Write-Host "::endgroup::"
-}
+$initialBuildAllProjects = $buildAllProjects
+$baselineWorkflowRunId = 0 #default to 0, which means no baseline workflow run ID is set
+$baselineWorkflowSHA = ''
+do {
+    $buildAllProjects = $initialBuildAllProjects
+    $modifiedFiles = @()
+    if(-not $buildAllProjects) {
+        Write-Host "::group::Determine Baseline Workflow ID"
+        if ($candidate) {
+            $baselineWorkflowRunId, $baselineWorkflowSHA = $candidate.id, $candidate.head_sha
+        }
+        else {
+            $baselineWorkflowRunId,$baselineWorkflowSHA = FindLatestSuccessfulCICDRun -repository $env:GITHUB_REPOSITORY -branch $targetBranch -token $token -retention $settings.incrementalBuilds.retentionDays
+        }
+        Write-Host "::endgroup::"
 
-# If we are to publish artifacts for skipped projects later, we include the full project list and in the build step, just avoid building the skipped projects
-# buildAllProjects is set to true if we are to build all projects
-# publishSkippedProjects is set to true if we are to publish artifacts for skipped projects (meaning we are still going through the build process for all projects, just not building)
-Write-Host "::group::Get Projects To Build"
-$allProjects, $modifiedProjects, $projectsToBuild, $projectDependencies, $buildOrder = Get-ProjectsToBuild -baseFolder $baseFolder -buildAllProjects ($buildAllProjects -or $publishSkippedProjects) -modifiedFiles $modifiedFiles -maxBuildDepth $maxBuildDepth
+        if (-not ($baselineWorkflowSHA -and $baselineWorkflowRunId -ne '0')) {
+            OutputNotice -message "Unable to locate a successful CI/CD run for branch $targetBranch, newer than $($settings.incrementalBuilds.retentionDays) days, building all projects"
+            $buildAllProjects = $true
+        }
+        else {
+            Write-Host "::group::Get Modified Files"
+            try {
+                $modifiedFiles = Get-ModifiedFiles -baselineSHA $baselineWorkflowSHA
+                OutputMessageAndArray -message "Modified files" -arrayOfStrings $modifiedFiles
+            }
+            catch {
+                OutputWarning -message "Failed to calculate modified files since $baselineWorkflowSHA, the Error was $($_.Exception.Message). Building all projects"
+                $buildAllProjects = $true
+            }
+            Write-Host "::endgroup::"
+        }
+    }
+
+    if (-not $buildAllProjects) {
+        Write-Host "::group::Determine Incremental Build"
+        $buildAllProjects = Get-BuildAllProjects -modifiedFiles $modifiedFiles -baseFolder $baseFolder
+        Write-Host "::endgroup::"
+    }
+
+    # Include skipped projects when their artifacts must be republished, as in the existing CI/CD path.
+    Write-Host "::group::Get Projects To Build"
+    $allProjects, $modifiedProjects, $projectsToBuild, $projectDependencies, $buildOrder = Get-ProjectsToBuild -baseFolder $baseFolder -buildAllProjects ($buildAllProjects -or $publishSkippedProjects) -modifiedFiles $modifiedFiles -maxBuildDepth $maxBuildDepth
+    Write-Host "::endgroup::"
+
+    if (!$candidate) { break }
+    if (Test-MergeQueueBaselineArtifacts -candidate $candidate -token $token -baseFolder $baseFolder -buildOrder $buildOrder -projectDependencies $projectDependencies) { break }
+    OutputNotice "Merge-group artifacts do not cover the build plan; recomputing with the CI/CD baseline."
+    $candidate = $null
+} while ($true)
+
 if ($buildAllProjects) {
     $skippedProjects = @()
 }
 else {
     $skippedProjects = @($allProjects | Where-Object { $_ -notin $modifiedProjects })
 }
-Write-Host "::endgroup::"
 #endregion
 
 #region Action: Output

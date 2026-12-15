@@ -268,46 +268,6 @@ Describe 'CheckForWarningsUtils.psm1 Tests' {
     }
 
     Context 'Test-ForNewWarnings guards' {
-        It 'compares the selected queue reference and skips missing artifacts just like a CI/CD baseline' {
-            $savedEnvironment = @{}
-            foreach ($name in @('GITHUB_BASE_REF', 'GITHUB_EVENT_NAME', '_ALGoMergeQueueBaseline', 'RUNNER_TEMP', 'GITHUB_API_URL', 'GITHUB_REPOSITORY')) {
-                $savedEnvironment[$name] = [Environment]::GetEnvironmentVariable($name)
-            }
-            try {
-                $env:GITHUB_BASE_REF = 'main'
-                $env:GITHUB_EVENT_NAME = 'pull_request'
-                $env:_ALGoMergeQueueBaseline = '{"runId":"42","sha":"parent"}'
-                $env:RUNNER_TEMP = $TestDrive
-                $env:GITHUB_API_URL = 'https://api.github.com'
-                $env:GITHUB_REPOSITORY = 'test/repo'
-                $buildOutput = Join-Path $TestDrive 'BuildOutput.txt'
-                Set-Content $buildOutput $warningLine1 -Encoding UTF8
-                Mock Import-Module -ModuleName CheckForWarningsUtils {}
-                Mock Trace-Information -ModuleName CheckForWarningsUtils {}
-                Mock GetArtifactsFromWorkflowRun -ModuleName CheckForWarningsUtils { @{ id = 1 } }
-                Mock DownloadArtifact -ModuleName CheckForWarningsUtils {
-                    Set-Content (Join-Path $path 'reference.txt') $script:warningLine1 -Encoding UTF8
-                }
-                $parameters = @{ token = 'token'; project = 'P1'; settings = @{ failOn = 'newWarning' }; buildMode = 'Default'; prBuildOutputFile = $buildOutput; baselineWorkflowRunId = '42' }
-                { Test-ForNewWarnings @parameters } | Should -Not -Throw
-                Should -Invoke GetArtifactsFromWorkflowRun -ModuleName CheckForWarningsUtils -Times 1 -Exactly -ParameterFilter { $workflowRun -eq '42' -and $mask -eq 'BuildOutput' }
-                Mock GetArtifactsFromWorkflowRun -ModuleName CheckForWarningsUtils {}
-                { Test-ForNewWarnings @parameters } | Should -Not -Throw
-                $env:_ALGoMergeQueueBaseline = ''
-                { Test-ForNewWarnings @parameters } | Should -Not -Throw
-                Should -Invoke DownloadArtifact -ModuleName CheckForWarningsUtils -Times 1 -Exactly
-                Mock GetArtifactsFromWorkflowRun -ModuleName CheckForWarningsUtils { throw 'Artifact lookup failed' }
-                { Test-ForNewWarnings @parameters } | Should -Throw 'Artifact lookup failed'
-                $env:_ALGoMergeQueueBaseline = '{"runId":"42","sha":"parent"}'
-                { Test-ForNewWarnings @parameters } | Should -Throw 'Artifact lookup failed'
-            }
-            finally {
-                foreach ($name in $savedEnvironment.Keys) {
-                    [Environment]::SetEnvironmentVariable($name, $savedEnvironment[$name])
-                }
-            }
-        }
-
         It 'Skips the PR warning check when the baseline run ID is "<runId>"' -TestCases @(@{ runId = '0' }, @{ runId = '' }) {
             param($runId)
             $savedBaseRef = $ENV:GITHUB_BASE_REF

@@ -3,23 +3,17 @@
 <#
     .Synopsis
         Gets the modified files in a GitHub pull request.
-    .PARAMETER headSHA
-        Optional event-supplied PR test-merge SHA for merge-queue baseline comparisons.
 #>
 function Get-ModifiedFiles {
     param(
         [Parameter(HelpMessage = "The baseline SHA", Mandatory = $true)]
-        [string] $baselineSHA,
-        [string] $headSHA = ''
+        [string] $baselineSHA
     )
 
     Push-Location $ENV:GITHUB_WORKSPACE
     try {
         $ghEvent = Get-Content $env:GITHUB_EVENT_PATH -Encoding UTF8 | ConvertFrom-Json
-        if ($headSHA) {
-            Invoke-CommandWithRetry -ScriptBlock { RunAndCheck git fetch origin $baselineSHA | Out-Host }
-        }
-        elseif ($ghEvent.PSObject.Properties.name -eq 'pull_request') {
+        if ($ghEvent.PSObject.Properties.name -eq 'pull_request') {
             $headSHA = $ghEvent.pull_request.head.sha
             Write-Host "Using head SHA $headSHA from pull request"
             Invoke-CommandWithRetry -ScriptBlock { RunAndCheck git fetch origin $headSHA | Out-Host }
@@ -558,6 +552,80 @@ function Get-UnmodifiedAppsFromBaselineWorkflowRun {
         $additionalDataForTelemetry.Add("$($appType)Downloaded", $appsToDownload."$appType".Downloaded)
     }
     Trace-Information -Message "Incremental builds (apps)" -AdditionalData $additionalDataForTelemetry
+}
+
+<#
+.SYNOPSIS
+    Checks queue artifact availability for the candidate's actual workflow build plan.
+.PARAMETER candidate
+    Successful merge-group run returned by FindSuccessfulMergeQueueRun.
+.PARAMETER token
+    GitHub access token used to list artifacts.
+.PARAMETER baseFolder
+    Repository root used to resolve project settings and folders.
+.PARAMETER buildOrder
+    Planned build levels from Get-ProjectsToBuild, each containing buildDimensions.
+.PARAMETER projectDependencies
+    Map of project paths to their direct and transitive dependency project paths.
+.OUTPUTS
+    Boolean eligibility. Unexpected API/settings errors propagate.
+#>
+function Test-MergeQueueBaselineArtifacts {
+    [OutputType([bool])]
+    param(
+        [hashtable] $candidate,
+        [string] $token,
+        [string] $baseFolder,
+        [array] $buildOrder,
+        [hashtable] $projectDependencies
+    )
+
+    $requiredDimensions = @{}
+    foreach ($level in $buildOrder) {
+        foreach ($dimension in $level.buildDimensions) {
+            $project = $dimension.project
+            $buildMode = $dimension.buildMode
+            $requiredDimensions["$project|$buildMode"] = @{ project = $project; buildMode = $buildMode; buildOutput = $true }
+            if ($projectDependencies.ContainsKey($project)) {
+                foreach ($dependencyProject in $projectDependencies[$project]) {
+                    $dependencySettings = ReadSettings -baseFolder $baseFolder -project $dependencyProject
+                    $dependencyBuildMode = $buildMode
+                    if ($buildMode -ne 'Default' -and $dependencySettings.buildModes -notcontains $buildMode) {
+                        $dependencyBuildMode = 'Default'
+                    }
+                    $key = "$dependencyProject|$dependencyBuildMode"
+                    if (!$requiredDimensions.ContainsKey($key)) {
+                        $requiredDimensions[$key] = @{ project = $dependencyProject; buildMode = $dependencyBuildMode; buildOutput = $false }
+                    }
+                }
+            }
+        }
+    }
+
+    # Check each required project/mode once; unrelated repository projects are not candidates for reuse.
+    foreach ($dimension in $requiredDimensions.Values) {
+        $project = $dimension.project
+        $buildMode = $dimension.buildMode
+        $projectSettings = ReadSettings -baseFolder $baseFolder -project $project -buildMode $buildMode
+        ResolveProjectFolders -baseFolder $baseFolder -project $project -projectSettings ([ref] $projectSettings)
+        $projectName = $project
+        if (!$projectName -or $projectName -eq '.') { $projectName = $env:GITHUB_REPOSITORY -replace '.+/' }
+        $prefix = ''
+        if ($buildMode -ne 'Default') { $prefix = $buildMode }
+        $masks = @()
+        if ($projectSettings.appFolders.Count -gt 0) { $masks += 'Apps' }
+        if (!$projectSettings.doNotBuildTests -and ($projectSettings.testFolders.Count -gt 0 -or $projectSettings.bcptTestFolders.Count -gt 0)) { $masks += 'TestApps' }
+        if ($dimension.buildOutput) { $masks += 'BuildOutput' }
+        if ($projectSettings.generateDependencyArtifact) { $masks += 'Dependencies' }
+        foreach ($mask in $masks) {
+            $artifacts = @(GetArtifactsFromWorkflowRun -workflowRun $candidate.id -token $token -api_url $env:GITHUB_API_URL -repository $env:GITHUB_REPOSITORY -mask "$prefix$mask" -projects $projectName)
+            if ($artifacts.Count -ne 1) {
+                OutputNotice "Merge-group run $($candidate.id) has no unique usable $prefix$mask artifact for $projectName."
+                return $false
+            }
+        }
+    }
+    return $true
 }
 
 Export-ModuleMember *-*
