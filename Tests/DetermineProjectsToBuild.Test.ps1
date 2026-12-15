@@ -117,10 +117,10 @@ Describe "Workflow baseline selection outputs" {
         $env:GITHUB_OUTPUT = Join-Path $TestDrive "$([guid]::NewGuid()).out"
         $repoSettings = @{ incrementalBuilds = @{ onPull_Request = $true; onPush = $true; onSchedule = $true; onMerge_Group = $true; useMergeQueueBaseline = $true; mode = 'modifiedApps'; retentionDays = 7 }; fullBuildPatterns = @('shared/*') }
         $env:Settings = $repoSettings | ConvertTo-Json -Depth 5 -Compress
-        Mock FindSuccessfulMergeQueueRun { @{ id = 42; head_sha = 'queue-sha' } }
+        Mock FindSuccessfulMergeQueueRun -ModuleName DetermineProjectsToBuild { @{ id = 42; head_sha = 'queue-sha' } }
         Mock FindLatestSuccessfulCICDRun { 123, 'cicd-sha' }
-        Mock Get-ModifiedFiles { if ($baselineSHA -eq 'queue-sha') { @('P/app.al') } else { @('Q/app.al') } }
-        Mock Get-ProjectsToBuild {
+        Mock Get-ModifiedFiles -ModuleName DetermineProjectsToBuild { if ($baselineSHA -eq 'queue-sha') { @('P/app.al') } else { @('Q/app.al') } }
+        Mock Get-ProjectsToBuild -ModuleName DetermineProjectsToBuild {
             $all = @('P', 'Q', 'Unrelated')
             $modified = @($modifiedFiles | ForEach-Object { ($_ -split '/')[0] } | Select-Object -Unique)
             $selected = if ($buildAllProjects) { $all } else { $modified }
@@ -128,7 +128,7 @@ Describe "Workflow baseline selection outputs" {
             $order = @(@{ buildDimensions = @($selected | ForEach-Object { @{ project = $_; buildMode = 'Default' } }) })
             return $all, $modified, @($selected), $dependencies, $order
         }
-        Mock Test-MergeQueueBaselineArtifacts { $true }
+        Mock Test-MergeQueueBaselineArtifacts -ModuleName DetermineProjectsToBuild { $true }
         Mock Trace-Information {}
     }
     AfterEach {
@@ -142,65 +142,65 @@ Describe "Workflow baseline selection outputs" {
         $output | Should -Contain 'BaselineWorkflowSHA=queue-sha'
         $projectsToBuild | Should -Be @('P')
         Should -Invoke FindLatestSuccessfulCICDRun -Times 0 -Exactly
-        Should -Invoke FindSuccessfulMergeQueueRun -Times 1 -Exactly -ParameterFilter { $headSHA -eq 'queue-sha' -and $retention -eq 7 }
-        Should -Invoke Test-MergeQueueBaselineArtifacts -Times 1 -Exactly -ParameterFilter { $buildOrder[0].buildDimensions[0].project -eq 'P' -and $projectDependencies.P -contains 'Dependency' }
+        Should -Invoke FindSuccessfulMergeQueueRun -ModuleName DetermineProjectsToBuild -Times 1 -Exactly -ParameterFilter { $headSHA -eq 'queue-sha' -and $retention -eq 7 }
+        Should -Invoke Test-MergeQueueBaselineArtifacts -ModuleName DetermineProjectsToBuild -Times 1 -Exactly -ParameterFilter { $buildOrder[0].buildDimensions[0].project -eq 'P' -and $projectDependencies.P -contains 'Dependency' }
     }
 
     It 'recomputes the entire diff/project plan on CI/CD fallback after a full queue plan is rejected' {
-        Mock Get-ModifiedFiles { if ($baselineSHA -eq 'queue-sha') { @('shared/file.ps1') } else { @('Q/app.al') } }
-        Mock Test-MergeQueueBaselineArtifacts { $false }
+        Mock Get-ModifiedFiles -ModuleName DetermineProjectsToBuild { if ($baselineSHA -eq 'queue-sha') { @('shared/file.ps1') } else { @('Q/app.al') } }
+        Mock Test-MergeQueueBaselineArtifacts -ModuleName DetermineProjectsToBuild { $false }
         . $runAction
         $projectsToBuild | Should -Be @('Q')
         $buildAllProjects | Should -BeFalse
         Get-Content $env:GITHUB_OUTPUT -Encoding UTF8 | Should -Contain 'BaselineWorkflowRunId=123'
         Get-Content $env:GITHUB_OUTPUT -Encoding UTF8 | Should -Contain 'BaselineWorkflowSHA=cicd-sha'
-        Should -Invoke Get-ModifiedFiles -Times 1 -Exactly -ParameterFilter { $baselineSHA -eq 'queue-sha' }
-        Should -Invoke Get-ModifiedFiles -Times 1 -Exactly -ParameterFilter { $baselineSHA -eq 'cicd-sha' }
-        Should -Invoke Get-ProjectsToBuild -Times 1 -Exactly -ParameterFilter { $buildAllProjects }
-        Should -Invoke Get-ProjectsToBuild -Times 1 -Exactly -ParameterFilter { !$buildAllProjects -and $modifiedFiles -contains 'Q/app.al' }
-        Should -Invoke Test-MergeQueueBaselineArtifacts -Times 1 -Exactly -ParameterFilter { $buildOrder[0].buildDimensions.Count -eq 3 }
+        Should -Invoke Get-ModifiedFiles -ModuleName DetermineProjectsToBuild -Times 1 -Exactly -ParameterFilter { $baselineSHA -eq 'queue-sha' }
+        Should -Invoke Get-ModifiedFiles -ModuleName DetermineProjectsToBuild -Times 1 -Exactly -ParameterFilter { $baselineSHA -eq 'cicd-sha' }
+        Should -Invoke Get-ProjectsToBuild -ModuleName DetermineProjectsToBuild -Times 1 -Exactly -ParameterFilter { $buildAllProjects }
+        Should -Invoke Get-ProjectsToBuild -ModuleName DetermineProjectsToBuild -Times 1 -Exactly -ParameterFilter { !$buildAllProjects -and $modifiedFiles -contains 'Q/app.al' }
+        Should -Invoke Test-MergeQueueBaselineArtifacts -ModuleName DetermineProjectsToBuild -Times 1 -Exactly -ParameterFilter { $buildOrder[0].buildDimensions.Count -eq 3 }
     }
 
     It 'keeps existing full-build behavior when neither baseline exists' {
-        Mock FindSuccessfulMergeQueueRun {}
+        Mock FindSuccessfulMergeQueueRun -ModuleName DetermineProjectsToBuild {}
         Mock FindLatestSuccessfulCICDRun { 0, '' }
         . $runAction
         $buildAllProjects | Should -BeTrue
         $projectsToBuild | Should -HaveCount 3
         Get-Content $env:GITHUB_OUTPUT -Encoding UTF8 | Should -Contain 'BaselineWorkflowRunId=0'
-        Should -Invoke Get-ModifiedFiles -Times 0 -Exactly
-        Should -Invoke Test-MergeQueueBaselineArtifacts -Times 0 -Exactly
+        Should -Invoke Get-ModifiedFiles -ModuleName DetermineProjectsToBuild -Times 0 -Exactly
+        Should -Invoke Test-MergeQueueBaselineArtifacts -ModuleName DetermineProjectsToBuild -Times 0 -Exactly
     }
 
     It 'uses the CI/CD plan when no queue candidate exists' {
-        Mock FindSuccessfulMergeQueueRun {}
+        Mock FindSuccessfulMergeQueueRun -ModuleName DetermineProjectsToBuild {}
         . $runAction
         $projectsToBuild | Should -Be @('Q')
         $baselineWorkflowRunId | Should -Be 123
         $baselineWorkflowSHA | Should -Be 'cicd-sha'
-        Should -Invoke Test-MergeQueueBaselineArtifacts -Times 0 -Exactly
+        Should -Invoke Test-MergeQueueBaselineArtifacts -ModuleName DetermineProjectsToBuild -Times 0 -Exactly
     }
 
     It 'accepts a fully covered full-build-pattern plan without a CI/CD baseline' {
         Mock FindLatestSuccessfulCICDRun { 0, '' }
-        Mock Get-ModifiedFiles { @('shared/file.ps1') }
+        Mock Get-ModifiedFiles -ModuleName DetermineProjectsToBuild { @('shared/file.ps1') }
         . $runAction
         $buildAllProjects | Should -BeTrue
         $projectsToBuild | Should -HaveCount 3
         $baselineWorkflowRunId | Should -Be 42
-        Should -Invoke Test-MergeQueueBaselineArtifacts -Times 1 -Exactly -ParameterFilter { $buildOrder[0].buildDimensions.Count -eq 3 }
+        Should -Invoke Test-MergeQueueBaselineArtifacts -ModuleName DetermineProjectsToBuild -Times 1 -Exactly -ParameterFilter { $buildOrder[0].buildDimensions.Count -eq 3 }
         Should -Invoke FindLatestSuccessfulCICDRun -Times 0 -Exactly
     }
 
     It 'discards the candidate plan and builds everything if fallback has no CI/CD run' {
-        Mock Test-MergeQueueBaselineArtifacts { $false }
+        Mock Test-MergeQueueBaselineArtifacts -ModuleName DetermineProjectsToBuild { $false }
         Mock FindLatestSuccessfulCICDRun { 0, '' }
         . $runAction
         $baselineWorkflowRunId | Should -Be 0
         $baselineWorkflowSHA | Should -Be ''
         $buildAllProjects | Should -BeTrue
         $projectsToBuild | Should -HaveCount 3
-        $modifiedFiles | Should -BeNullOrEmpty
+        $plan.modifiedFiles | Should -BeNullOrEmpty
         $skippedProjects | Should -BeNullOrEmpty
     }
 
@@ -218,25 +218,51 @@ Describe "Workflow baseline selection outputs" {
         }
         $env:Settings = $repoSettings | ConvertTo-Json -Depth 5 -Compress
         . $runAction
-        Should -Invoke FindSuccessfulMergeQueueRun -Times 0 -Exactly
-        Should -Invoke Test-MergeQueueBaselineArtifacts -Times 0 -Exactly
+        Should -Invoke FindSuccessfulMergeQueueRun -ModuleName DetermineProjectsToBuild -Times 0 -Exactly
+        Should -Invoke Test-MergeQueueBaselineArtifacts -ModuleName DetermineProjectsToBuild -Times 0 -Exactly
     }
 
     It 'falls back without an unfiltered query if the event base is missing' {
         '{"pull_request":{}}' | Set-Content $env:GITHUB_EVENT_PATH -Encoding UTF8
         . $runAction
         $baselineWorkflowRunId | Should -Be 123
-        Should -Invoke FindSuccessfulMergeQueueRun -Times 0 -Exactly
+        Should -Invoke FindSuccessfulMergeQueueRun -ModuleName DetermineProjectsToBuild -Times 0 -Exactly
     }
 
     It 'propagates <stage> errors without publishing a successful fallback' -TestCases @(
         @{ stage = 'lookup' }, @{ stage = 'availability' }
     ) {
         param($stage)
-        if ($stage -eq 'lookup') { Mock FindSuccessfulMergeQueueRun { throw 'Lookup failed' } }
-        else { Mock Test-MergeQueueBaselineArtifacts { throw 'Availability failed' } }
+        if ($stage -eq 'lookup') { Mock FindSuccessfulMergeQueueRun -ModuleName DetermineProjectsToBuild { throw 'Lookup failed' } }
+        else { Mock Test-MergeQueueBaselineArtifacts -ModuleName DetermineProjectsToBuild { throw 'Availability failed' } }
         { . $runAction } | Should -Throw '*failed'
         Test-Path $env:GITHUB_OUTPUT | Should -BeFalse
+    }
+
+    It 'returns the queue pair and its validated plan without publishing outputs or finding CI/CD' {
+        $selected = Get-MergeQueueBaseline -token 'dummy' -baseFolder $TestDrive -settings ($env:Settings | ConvertFrom-Json) -buildAllProjects $false
+        $selected.runId | Should -Be 42
+        $selected.sha | Should -Be 'queue-sha'
+        $selected.plan.projectsToBuild | Should -Be @('P')
+        Test-Path $env:GITHUB_OUTPUT | Should -BeFalse
+        Should -Invoke FindLatestSuccessfulCICDRun -Times 0 -Exactly
+        Should -Invoke Get-ProjectsToBuild -ModuleName DetermineProjectsToBuild -Times 1 -Exactly
+        Should -Invoke Test-MergeQueueBaselineArtifacts -ModuleName DetermineProjectsToBuild -Times 1 -Exactly
+    }
+
+    It 'retains the existing full-plan fallback when calculating modified files fails' {
+        Mock Get-ModifiedFiles -ModuleName DetermineProjectsToBuild { throw 'Git diff failed' }
+        $plan = Get-BaselineBuildPlan -baseFolder $TestDrive -baselineWorkflowSHA 'cicd-sha' -buildAllProjects $false
+        $plan.buildAllProjects | Should -BeTrue
+        $plan.projectsToBuild | Should -HaveCount 3
+    }
+
+    It 'includes skipped projects for republishing without changing the incremental full-build decision' {
+        $plan = Get-BaselineBuildPlan -baseFolder $TestDrive -baselineWorkflowSHA 'cicd-sha' -buildAllProjects $false -publishSkippedProjects $true -maxBuildDepth 4
+        $plan.buildAllProjects | Should -BeFalse
+        $plan.modifiedProjects | Should -Be @('Q')
+        $plan.projectsToBuild | Should -HaveCount 3
+        Should -Invoke Get-ProjectsToBuild -ModuleName DetermineProjectsToBuild -Times 1 -Exactly -ParameterFilter { $buildAllProjects -and $maxBuildDepth -eq 4 }
     }
 }
 

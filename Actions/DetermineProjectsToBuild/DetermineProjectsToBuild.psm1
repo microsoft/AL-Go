@@ -556,6 +556,106 @@ function Get-UnmodifiedAppsFromBaselineWorkflowRun {
 
 <#
 .SYNOPSIS
+    Computes the existing project build plan against a supplied baseline.
+.PARAMETER baseFolder
+    Repository root containing the projects.
+.PARAMETER baselineWorkflowSHA
+    Selected baseline commit for the ordinary modified-files comparison.
+.PARAMETER buildAllProjects
+    Whether event/settings or a missing baseline already require a full build.
+.PARAMETER publishSkippedProjects
+    Includes skipped projects when their artifacts must be republished.
+.PARAMETER maxBuildDepth
+    Maximum supported dependency depth; zero leaves it unrestricted.
+.OUTPUTS
+    Plan containing full-build status, modified files, projects, dependencies and build order.
+#>
+function Get-BaselineBuildPlan {
+    param(
+        [string] $baseFolder,
+        [string] $baselineWorkflowSHA,
+        [bool] $buildAllProjects,
+        [bool] $publishSkippedProjects = $false,
+        [int] $maxBuildDepth = 0
+    )
+
+    $modifiedFiles = @()
+    if (!$buildAllProjects) {
+        Write-Host "::group::Get Modified Files"
+        try {
+            $modifiedFiles = Get-ModifiedFiles -baselineSHA $baselineWorkflowSHA
+            OutputMessageAndArray -message "Modified files" -arrayOfStrings $modifiedFiles
+        }
+        catch {
+            OutputWarning -message "Failed to calculate modified files since $baselineWorkflowSHA, the Error was $($_.Exception.Message). Building all projects"
+            $buildAllProjects = $true
+        }
+        Write-Host "::endgroup::"
+    }
+    if (!$buildAllProjects) {
+        Write-Host "::group::Determine Incremental Build"
+        $buildAllProjects = Get-BuildAllProjects -modifiedFiles $modifiedFiles -baseFolder $baseFolder
+        Write-Host "::endgroup::"
+    }
+    Write-Host "::group::Get Projects To Build"
+    $allProjects, $modifiedProjects, $projectsToBuild, $projectDependencies, $buildOrder = Get-ProjectsToBuild -baseFolder $baseFolder -buildAllProjects ($buildAllProjects -or $publishSkippedProjects) -modifiedFiles $modifiedFiles -maxBuildDepth $maxBuildDepth
+    Write-Host "::endgroup::"
+    return @{
+        buildAllProjects = $buildAllProjects; modifiedFiles = $modifiedFiles
+        allProjects = $allProjects; modifiedProjects = $modifiedProjects; projectsToBuild = $projectsToBuild
+        projectDependencies = $projectDependencies; buildOrder = $buildOrder
+    }
+}
+
+<#
+.SYNOPSIS
+    Discovers and validates a merge-queue baseline together with its actual build plan.
+.PARAMETER token
+    GitHub access token used for candidate and artifact lookup.
+.PARAMETER baseFolder
+    Repository root used for project planning.
+.PARAMETER settings
+    Initialization settings containing the repository-level incremental-build controls.
+.PARAMETER buildAllProjects
+    Full-build decision from the existing event/settings policy; disables queue selection.
+.PARAMETER maxBuildDepth
+    Maximum supported dependency depth; zero leaves it unrestricted.
+.OUTPUTS
+    A runId/sha/plan hashtable, or nothing so the caller can plan against CI/CD.
+    Lookup and availability errors propagate.
+#>
+function Get-MergeQueueBaseline {
+    param(
+        [string] $token,
+        [string] $baseFolder,
+        [PSCustomObject] $settings,
+        [bool] $buildAllProjects,
+        [int] $maxBuildDepth = 0
+    )
+
+    if ($buildAllProjects -or $env:GITHUB_EVENT_NAME -ne 'pull_request' -or
+        $settings.incrementalBuilds.PSObject.Properties.Name -notcontains 'useMergeQueueBaseline' -or
+        !$settings.incrementalBuilds.useMergeQueueBaseline -or $settings.incrementalBuilds.mode -ne 'modifiedApps') {
+        return
+    }
+    $ghEvent = Get-Content $env:GITHUB_EVENT_PATH -Encoding UTF8 | ConvertFrom-Json | ConvertTo-HashTable -recurse
+    $targetCommitSHA = if ($ghEvent['pull_request'] -and $ghEvent['pull_request']['base']) { $ghEvent['pull_request']['base']['sha'] }
+    if ([string]::IsNullOrWhiteSpace($targetCommitSHA)) {
+        OutputNotice "PR event base SHA is missing; keeping CI/CD baseline."
+        return
+    }
+    $candidate = FindSuccessfulMergeQueueRun -token $token -headSHA $targetCommitSHA -retention $settings.incrementalBuilds.retentionDays
+    if (!$candidate) { return }
+    $plan = Get-BaselineBuildPlan -baseFolder $baseFolder -baselineWorkflowSHA $candidate.head_sha -buildAllProjects $false -maxBuildDepth $maxBuildDepth
+    if (!(Test-MergeQueueBaselineArtifacts -candidate $candidate -token $token -baseFolder $baseFolder -buildOrder $plan.buildOrder -projectDependencies $plan.projectDependencies)) {
+        OutputNotice "Merge-group artifacts do not cover the build plan; recomputing with the CI/CD baseline."
+        return
+    }
+    return @{ runId = $candidate.id; sha = $candidate.head_sha; plan = $plan }
+}
+
+<#
+.SYNOPSIS
     Checks queue artifact availability for the candidate's actual workflow build plan.
 .PARAMETER candidate
     Successful merge-group run returned by FindSuccessfulMergeQueueRun.
