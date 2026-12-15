@@ -120,6 +120,7 @@ Describe "Workflow baseline selection outputs" {
         Mock FindSuccessfulMergeQueueRun -ModuleName DetermineProjectsToBuild { @{ id = 42; head_sha = 'queue-sha' } }
         Mock FindLatestSuccessfulCICDRun { 123, 'cicd-sha' }
         Mock Get-ModifiedFiles -ModuleName DetermineProjectsToBuild { if ($baselineSHA -eq 'queue-sha') { @('P/app.al') } else { @('Q/app.al') } }
+        Mock Get-ModifiedFiles { @('Q/app.al') }
         Mock Get-ProjectsToBuild -ModuleName DetermineProjectsToBuild {
             $all = @('P', 'Q', 'Unrelated')
             $modified = @($modifiedFiles | ForEach-Object { ($_ -split '/')[0] } | Select-Object -Unique)
@@ -129,6 +130,12 @@ Describe "Workflow baseline selection outputs" {
             return $all, $modified, @($selected), $dependencies, $order
         }
         Mock Test-MergeQueueBaselineArtifacts -ModuleName DetermineProjectsToBuild { $true }
+        Mock Get-ProjectsToBuild {
+            $all = @('P', 'Q', 'Unrelated')
+            $modified = @($modifiedFiles | ForEach-Object { ($_ -split '/')[0] } | Select-Object -Unique)
+            $selected = if ($buildAllProjects) { $all } else { $modified }
+            return $all, $modified, @($selected), @{ Q = @('OtherDependency') }, @(@{ buildDimensions = @($selected | ForEach-Object { @{ project = $_; buildMode = 'Default' } }) })
+        }
         Mock Trace-Information {}
     }
     AfterEach {
@@ -142,6 +149,8 @@ Describe "Workflow baseline selection outputs" {
         $output | Should -Contain 'BaselineWorkflowSHA=queue-sha'
         $projectsToBuild | Should -Be @('P')
         Should -Invoke FindLatestSuccessfulCICDRun -Times 0 -Exactly
+        Should -Invoke Get-ModifiedFiles -Times 0 -Exactly
+        Should -Invoke Get-ProjectsToBuild -Times 0 -Exactly
         Should -Invoke FindSuccessfulMergeQueueRun -ModuleName DetermineProjectsToBuild -Times 1 -Exactly -ParameterFilter { $headSHA -eq 'queue-sha' -and $retention -eq 7 }
         Should -Invoke Test-MergeQueueBaselineArtifacts -ModuleName DetermineProjectsToBuild -Times 1 -Exactly -ParameterFilter { $buildOrder[0].buildDimensions[0].project -eq 'P' -and $projectDependencies.P -contains 'Dependency' }
     }
@@ -155,9 +164,9 @@ Describe "Workflow baseline selection outputs" {
         Get-Content $env:GITHUB_OUTPUT -Encoding UTF8 | Should -Contain 'BaselineWorkflowRunId=123'
         Get-Content $env:GITHUB_OUTPUT -Encoding UTF8 | Should -Contain 'BaselineWorkflowSHA=cicd-sha'
         Should -Invoke Get-ModifiedFiles -ModuleName DetermineProjectsToBuild -Times 1 -Exactly -ParameterFilter { $baselineSHA -eq 'queue-sha' }
-        Should -Invoke Get-ModifiedFiles -ModuleName DetermineProjectsToBuild -Times 1 -Exactly -ParameterFilter { $baselineSHA -eq 'cicd-sha' }
+        Should -Invoke Get-ModifiedFiles -Times 1 -Exactly -ParameterFilter { $baselineSHA -eq 'cicd-sha' }
         Should -Invoke Get-ProjectsToBuild -ModuleName DetermineProjectsToBuild -Times 1 -Exactly -ParameterFilter { $buildAllProjects }
-        Should -Invoke Get-ProjectsToBuild -ModuleName DetermineProjectsToBuild -Times 1 -Exactly -ParameterFilter { !$buildAllProjects -and $modifiedFiles -contains 'Q/app.al' }
+        Should -Invoke Get-ProjectsToBuild -Times 1 -Exactly -ParameterFilter { !$buildAllProjects -and $modifiedFiles -contains 'Q/app.al' }
         Should -Invoke Test-MergeQueueBaselineArtifacts -ModuleName DetermineProjectsToBuild -Times 1 -Exactly -ParameterFilter { $buildOrder[0].buildDimensions.Count -eq 3 }
     }
 
@@ -200,7 +209,7 @@ Describe "Workflow baseline selection outputs" {
         $baselineWorkflowSHA | Should -Be ''
         $buildAllProjects | Should -BeTrue
         $projectsToBuild | Should -HaveCount 3
-        $plan.modifiedFiles | Should -BeNullOrEmpty
+        $modifiedFiles | Should -BeNullOrEmpty
         $skippedProjects | Should -BeNullOrEmpty
     }
 
@@ -217,7 +226,9 @@ Describe "Workflow baseline selection outputs" {
             default { $env:GITHUB_EVENT_NAME = $case }
         }
         $env:Settings = $repoSettings | ConvertTo-Json -Depth 5 -Compress
+        Mock Get-MergeQueueBaseline { throw 'Ineligible events must not call the getter' }
         . $runAction
+        Should -Invoke Get-MergeQueueBaseline -Times 0 -Exactly
         Should -Invoke FindSuccessfulMergeQueueRun -ModuleName DetermineProjectsToBuild -Times 0 -Exactly
         Should -Invoke Test-MergeQueueBaselineArtifacts -ModuleName DetermineProjectsToBuild -Times 0 -Exactly
     }
@@ -240,7 +251,7 @@ Describe "Workflow baseline selection outputs" {
     }
 
     It 'returns the queue pair and its validated plan without publishing outputs or finding CI/CD' {
-        $selected = Get-MergeQueueBaseline -token 'dummy' -baseFolder $TestDrive -settings ($env:Settings | ConvertFrom-Json) -buildAllProjects $false
+        $selected = Get-MergeQueueBaseline -token 'dummy' -baseFolder $TestDrive -settings ($env:Settings | ConvertFrom-Json)
         $selected.runId | Should -Be 42
         $selected.sha | Should -Be 'queue-sha'
         $selected.plan.projectsToBuild | Should -Be @('P')
@@ -251,18 +262,36 @@ Describe "Workflow baseline selection outputs" {
     }
 
     It 'retains the existing full-plan fallback when calculating modified files fails' {
-        Mock Get-ModifiedFiles -ModuleName DetermineProjectsToBuild { throw 'Git diff failed' }
-        $plan = Get-BaselineBuildPlan -baseFolder $TestDrive -baselineWorkflowSHA 'cicd-sha' -buildAllProjects $false
-        $plan.buildAllProjects | Should -BeTrue
-        $plan.projectsToBuild | Should -HaveCount 3
+        Mock FindSuccessfulMergeQueueRun -ModuleName DetermineProjectsToBuild {}
+        Mock Get-ModifiedFiles { throw 'Git diff failed' }
+        . $runAction
+        $buildAllProjects | Should -BeTrue
+        $projectsToBuild | Should -HaveCount 3
     }
 
     It 'includes skipped projects for republishing without changing the incremental full-build decision' {
-        $plan = Get-BaselineBuildPlan -baseFolder $TestDrive -baselineWorkflowSHA 'cicd-sha' -buildAllProjects $false -publishSkippedProjects $true -maxBuildDepth 4
-        $plan.buildAllProjects | Should -BeFalse
-        $plan.modifiedProjects | Should -Be @('Q')
-        $plan.projectsToBuild | Should -HaveCount 3
-        Should -Invoke Get-ProjectsToBuild -ModuleName DetermineProjectsToBuild -Times 1 -Exactly -ParameterFilter { $buildAllProjects -and $maxBuildDepth -eq 4 }
+        $env:GITHUB_EVENT_NAME = 'push'
+        $maxBuildDepth = 4
+        . $runAction
+        $buildAllProjects | Should -BeFalse
+        $modifiedProjects | Should -Be @('Q')
+        $projectsToBuild | Should -HaveCount 3
+        Should -Invoke Get-ProjectsToBuild -Times 1 -Exactly -ParameterFilter { $buildAllProjects -and $maxBuildDepth -eq 4 }
+    }
+
+    It 'tests feature eligibility without reading the event or looking up candidates/artifacts' {
+        Mock Get-Content -ModuleName DetermineProjectsToBuild { throw 'Predicate must not read files' }
+        Mock FindSuccessfulMergeQueueRun -ModuleName DetermineProjectsToBuild { throw 'Predicate must not discover runs' }
+        Mock Test-MergeQueueBaselineArtifacts -ModuleName DetermineProjectsToBuild { throw 'Predicate must not inspect artifacts' }
+        $settings = $env:Settings | ConvertFrom-Json
+        Test-UseMergeQueueBaseline -ghEventName 'pull_request' -settings $settings -buildAllProjects $false | Should -BeTrue
+        Test-UseMergeQueueBaseline -ghEventName 'pull_request' -settings $settings -buildAllProjects $true | Should -BeFalse
+        Test-UseMergeQueueBaseline -ghEventName 'pull_request_target' -settings $settings -buildAllProjects $false | Should -BeFalse
+        $settings.incrementalBuilds.useMergeQueueBaseline = $false
+        Test-UseMergeQueueBaseline -ghEventName 'pull_request' -settings $settings -buildAllProjects $false | Should -BeFalse
+        Should -Invoke Get-Content -ModuleName DetermineProjectsToBuild -Times 0 -Exactly
+        Should -Invoke FindSuccessfulMergeQueueRun -ModuleName DetermineProjectsToBuild -Times 0 -Exactly
+        Should -Invoke Test-MergeQueueBaselineArtifacts -ModuleName DetermineProjectsToBuild -Times 0 -Exactly
     }
 }
 

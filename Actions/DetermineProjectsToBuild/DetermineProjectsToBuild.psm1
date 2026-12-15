@@ -609,15 +609,40 @@ function Get-BaselineBuildPlan {
 
 <#
 .SYNOPSIS
+    Tests whether the event and initialization settings enable merge-queue baselines.
+.PARAMETER ghEventName
+    GitHub event name; only actual pull_request events are eligible.
+.PARAMETER settings
+    Repository initialization settings containing incrementalBuilds controls.
+.PARAMETER buildAllProjects
+    Existing event/settings full-build decision; a full build disables this feature.
+.OUTPUTS
+    Boolean eligibility without discovery, artifact lookup or other side effects.
+#>
+function Test-UseMergeQueueBaseline {
+    [OutputType([bool])]
+    param(
+        [string] $ghEventName,
+        [PSCustomObject] $settings,
+        [bool] $buildAllProjects
+    )
+
+    return (!$buildAllProjects -and $ghEventName -eq 'pull_request' -and
+        $settings.incrementalBuilds.PSObject.Properties.Name -contains 'useMergeQueueBaseline' -and
+        $settings.incrementalBuilds.useMergeQueueBaseline -and $settings.incrementalBuilds.mode -eq 'modifiedApps')
+}
+
+<#
+.SYNOPSIS
     Discovers and validates a merge-queue baseline together with its actual build plan.
+.DESCRIPTION
+    Called after Test-UseMergeQueueBaseline accepts the event/settings.
 .PARAMETER token
     GitHub access token used for candidate and artifact lookup.
 .PARAMETER baseFolder
     Repository root used for project planning.
 .PARAMETER settings
     Initialization settings containing the repository-level incremental-build controls.
-.PARAMETER buildAllProjects
-    Full-build decision from the existing event/settings policy; disables queue selection.
 .PARAMETER maxBuildDepth
     Maximum supported dependency depth; zero leaves it unrestricted.
 .OUTPUTS
@@ -629,15 +654,9 @@ function Get-MergeQueueBaseline {
         [string] $token,
         [string] $baseFolder,
         [PSCustomObject] $settings,
-        [bool] $buildAllProjects,
         [int] $maxBuildDepth = 0
     )
 
-    if ($buildAllProjects -or $env:GITHUB_EVENT_NAME -ne 'pull_request' -or
-        $settings.incrementalBuilds.PSObject.Properties.Name -notcontains 'useMergeQueueBaseline' -or
-        !$settings.incrementalBuilds.useMergeQueueBaseline -or $settings.incrementalBuilds.mode -ne 'modifiedApps') {
-        return
-    }
     $ghEvent = Get-Content $env:GITHUB_EVENT_PATH -Encoding UTF8 | ConvertFrom-Json | ConvertTo-HashTable -recurse
     $targetCommitSHA = if ($ghEvent['pull_request'] -and $ghEvent['pull_request']['base']) { $ghEvent['pull_request']['base']['sha'] }
     if ([string]::IsNullOrWhiteSpace($targetCommitSHA)) {

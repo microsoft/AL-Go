@@ -25,39 +25,73 @@ if ($ENV:GITHUB_EVENT_NAME -eq 'pull_request') {
 Write-Host "$($ENV:GITHUB_EVENT_NAME) on $targetBranch"
 $buildAllProjects, $publishSkippedProjects = Get-BuildAllProjectsBasedOnEventAndSettings -ghEventName $ENV:GITHUB_EVENT_NAME -settings $settings
 
-$baselineWorkflowRunId = 0 #default to 0, which means no baseline workflow run ID is set
-$baselineWorkflowSHA = ''
-$mergeQueueBaseline = Get-MergeQueueBaseline -token $token -baseFolder $baseFolder -settings $settings -buildAllProjects $buildAllProjects -maxBuildDepth $maxBuildDepth
-if ($mergeQueueBaseline) {
-    $baselineWorkflowRunId = $mergeQueueBaseline.runId
-    $baselineWorkflowSHA = $mergeQueueBaseline.sha
-    $plan = $mergeQueueBaseline.plan
-}
-else {
-    if (!$buildAllProjects) {
-        Write-Host "::group::Determine Baseline Workflow ID"
-        $baselineWorkflowRunId,$baselineWorkflowSHA = FindLatestSuccessfulCICDRun -repository $env:GITHUB_REPOSITORY -branch $targetBranch -token $token -retention $settings.incrementalBuilds.retentionDays
-        Write-Host "::endgroup::"
-        if (-not ($baselineWorkflowSHA -and $baselineWorkflowRunId -ne '0')) {
-            OutputNotice -message "Unable to locate a successful CI/CD run for branch $targetBranch, newer than $($settings.incrementalBuilds.retentionDays) days, building all projects"
-            $buildAllProjects = $true
-        }
-    }
-    $plan = Get-BaselineBuildPlan -baseFolder $baseFolder -baselineWorkflowSHA $baselineWorkflowSHA -buildAllProjects $buildAllProjects -publishSkippedProjects $publishSkippedProjects -maxBuildDepth $maxBuildDepth
+$mergeQueueBaseline = $null
+if (Test-UseMergeQueueBaseline -ghEventName $env:GITHUB_EVENT_NAME -settings $settings -buildAllProjects $buildAllProjects) {
+    $mergeQueueBaseline = Get-MergeQueueBaseline -token $token -baseFolder $baseFolder -settings $settings -maxBuildDepth $maxBuildDepth
 }
 
-$buildAllProjects = $plan.buildAllProjects
-$allProjects = $plan.allProjects
-$modifiedProjects = $plan.modifiedProjects
-$projectsToBuild = $plan.projectsToBuild
-$projectDependencies = $plan.projectDependencies
-$buildOrder = $plan.buildOrder
+$modifiedFiles = @()
+$baselineWorkflowRunId = 0 #default to 0, which means no baseline workflow run ID is set
+$baselineWorkflowSHA = ''
+if(-not $buildAllProjects) {
+    Write-Host "::group::Determine Baseline Workflow ID"
+    if ($mergeQueueBaseline) {
+        $baselineWorkflowRunId, $baselineWorkflowSHA = $mergeQueueBaseline.runId, $mergeQueueBaseline.sha
+    }
+    else {
+        $baselineWorkflowRunId,$baselineWorkflowSHA = FindLatestSuccessfulCICDRun -repository $env:GITHUB_REPOSITORY -branch $targetBranch -token $token -retention $settings.incrementalBuilds.retentionDays
+    }
+    Write-Host "::endgroup::"
+
+    if (-not ($baselineWorkflowSHA -and $baselineWorkflowRunId -ne '0')) {
+        OutputNotice -message "Unable to locate a successful CI/CD run for branch $targetBranch, newer than $($settings.incrementalBuilds.retentionDays) days, building all projects"
+        $buildAllProjects = $true
+    }
+    elseif ($mergeQueueBaseline) {
+        $modifiedFiles = $mergeQueueBaseline.plan.modifiedFiles
+        $buildAllProjects = $mergeQueueBaseline.plan.buildAllProjects
+    }
+    else {
+        Write-Host "::group::Get Modified Files"
+        try {
+            $modifiedFiles = Get-ModifiedFiles -baselineSHA $baselineWorkflowSHA
+            OutputMessageAndArray -message "Modified files" -arrayOfStrings $modifiedFiles
+        }
+        catch {
+            OutputWarning -message "Failed to calculate modified files since $baselineWorkflowSHA, the Error was $($_.Exception.Message). Building all projects"
+            $buildAllProjects = $true
+        }
+        Write-Host "::endgroup::"
+    }
+}
+
+if (-not $buildAllProjects -and !$mergeQueueBaseline) {
+    Write-Host "::group::Determine Incremental Build"
+    $buildAllProjects = Get-BuildAllProjects -modifiedFiles $modifiedFiles -baseFolder $baseFolder
+    Write-Host "::endgroup::"
+}
+
+# If we are to publish artifacts for skipped projects later, we include the full project list and in the build step, just avoid building the skipped projects
+# buildAllProjects is set to true if we are to build all projects
+# publishSkippedProjects is set to true if we are to publish artifacts for skipped projects (meaning we are still going through the build process for all projects, just not building)
+Write-Host "::group::Get Projects To Build"
+if ($mergeQueueBaseline) {
+    $allProjects = $mergeQueueBaseline.plan.allProjects
+    $modifiedProjects = $mergeQueueBaseline.plan.modifiedProjects
+    $projectsToBuild = $mergeQueueBaseline.plan.projectsToBuild
+    $projectDependencies = $mergeQueueBaseline.plan.projectDependencies
+    $buildOrder = $mergeQueueBaseline.plan.buildOrder
+}
+else {
+    $allProjects, $modifiedProjects, $projectsToBuild, $projectDependencies, $buildOrder = Get-ProjectsToBuild -baseFolder $baseFolder -buildAllProjects ($buildAllProjects -or $publishSkippedProjects) -modifiedFiles $modifiedFiles -maxBuildDepth $maxBuildDepth
+}
 if ($buildAllProjects) {
     $skippedProjects = @()
 }
 else {
     $skippedProjects = @($allProjects | Where-Object { $_ -notin $modifiedProjects })
 }
+Write-Host "::endgroup::"
 #endregion
 
 #region Action: Output
