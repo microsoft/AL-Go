@@ -84,6 +84,52 @@ Describe "Merge-queue artifact coverage for a build plan" {
     }
 }
 
+Describe "Merge-queue artifact inventory request count" {
+    BeforeAll {
+        . (Join-Path $PSScriptRoot '../Actions/AL-Go-Helper.ps1')
+        Import-Module (Join-Path $PSScriptRoot '../Actions/DetermineProjectsToBuild/DetermineProjectsToBuild.psm1') -DisableNameChecking
+    }
+    It 'lists 300 artifacts once for <dimensionCount> dimensions rather than once per mask' -TestCases @(
+        @{ dimensionCount = 1 }, @{ dimensionCount = 100 }
+    ) {
+        param($dimensionCount)
+        $savedApi = $env:GITHUB_API_URL
+        $savedRepository = $env:GITHUB_REPOSITORY
+        try {
+            $env:GITHUB_API_URL = 'https://api.github.com'
+            $env:GITHUB_REPOSITORY = 'test/repo'
+            InModuleScope Github-Helper { $script:WorkflowRunBranchCache = @{} }
+            $script:inventory = @(foreach ($number in 1..100) {
+                foreach ($mask in @('Apps', 'TestApps', 'BuildOutput')) {
+                    @{ id = "$number-$mask"; name = "P$number-queue_main-$mask-PR-1"; expired = $false }
+                }
+            })
+            Mock Write-Host -ModuleName Github-Helper {}
+            Mock ReadSettings -ModuleName DetermineProjectsToBuild {
+                @{ appFolders = @('App'); testFolders = @('Tests'); bcptTestFolders = @(); buildModes = @('Default'); doNotBuildTests = $false; generateDependencyArtifact = $false }
+            }
+            Mock ResolveProjectFolders -ModuleName DetermineProjectsToBuild {}
+            Mock InvokeWebRequest -ModuleName Github-Helper {
+                if ($uri -notlike '*/artifacts?*') { return @{ Content = '{"head_branch":"queue/main"}' } }
+                $page = [int]([regex]::Match($uri, '&page=(\d+)').Groups[1].Value)
+                $artifacts = @($script:inventory | Select-Object -Skip (($page - 1) * 100) -First 100)
+                @{ Content = @{ artifacts = $artifacts } | ConvertTo-Json -Depth 5 }
+            }
+            $buildOrder = @(@{ buildDimensions = @(1..$dimensionCount | ForEach-Object { @{ project = "P$_"; buildMode = 'Default' } }) })
+            Test-MergeQueueBaselineArtifacts -candidate @{ id = 42 } -token 'dummy' -baseFolder $TestDrive -buildOrder $buildOrder -projectDependencies @{} | Should -BeTrue
+            Should -Invoke InvokeWebRequest -ModuleName Github-Helper -Times 4 -Exactly -ParameterFilter { $uri -like '*/artifacts?*' }
+            Should -Invoke InvokeWebRequest -ModuleName Github-Helper -Times 1 -Exactly -ParameterFilter { $uri -like '*/actions/runs/42' }
+            # A second validator invocation gets its own fresh inventory, not persistent cached state.
+            Test-MergeQueueBaselineArtifacts -candidate @{ id = 42 } -token 'dummy' -baseFolder $TestDrive -buildOrder $buildOrder -projectDependencies @{} | Should -BeTrue
+            Should -Invoke InvokeWebRequest -ModuleName Github-Helper -Times 8 -Exactly -ParameterFilter { $uri -like '*/artifacts?*' }
+        }
+        finally {
+            $env:GITHUB_API_URL = $savedApi
+            $env:GITHUB_REPOSITORY = $savedRepository
+        }
+    }
+}
+
 Describe "Workflow baseline selection outputs" {
     BeforeAll {
         . (Join-Path $PSScriptRoot '../Actions/AL-Go-Helper.ps1')

@@ -1135,7 +1135,12 @@ function FindSuccessfulMergeQueueRun {
 }
 
 <#
+    .SYNOPSIS
     Gets the non-expired artifacts from the specified CICD run.
+    .PARAMETER artifactPages
+    Optional caller-owned dictionary of artifact-list responses keyed by request URI.
+    Share it within one validation pass to reuse pages, including the empty final page.
+    Page boundaries are retained so existing per-page version selection is unchanged.
 #>
 function GetArtifactsFromWorkflowRun {
     param (
@@ -1152,7 +1157,8 @@ function GetArtifactsFromWorkflowRun {
         [Parameter(Mandatory = $true)]
         [string] $projects,
         [Parameter(Mandatory = $false)]
-        [ref] $expiredArtifacts
+        [ref] $expiredArtifacts,
+        [hashtable] $artifactPages
     )
 
     Write-Host "Getting artifacts for workflow run $workflowRun, mask $mask, projects $projects and version $version"
@@ -1187,9 +1193,17 @@ function GetArtifactsFromWorkflowRun {
     # Get the artifacts from the the workflow run
     while($true) {
         $artifactsURI = "$api_url/repos/$repository/actions/runs/$workflowRun/artifacts?per_page=$per_page&page=$page"
-        $artifacts = (Invoke-CommandWithRetry -RetryCount 3 -FirstDelay 5 -ScriptBlock {
-            InvokeWebRequest -Headers $headers -Uri $artifactsURI
-        }).Content | ConvertFrom-Json
+        if ($null -ne $artifactPages -and $artifactPages.ContainsKey($artifactsURI)) {
+            $artifacts = $artifactPages[$artifactsURI]
+        }
+        else {
+            $artifacts = (Invoke-CommandWithRetry -RetryCount 3 -FirstDelay 5 -ScriptBlock {
+                InvokeWebRequest -Headers $headers -Uri $artifactsURI
+            }).Content | ConvertFrom-Json
+            if ($null -ne $artifactPages) {
+                $artifactPages[$artifactsURI] = $artifacts
+            }
+        }
 
         if($artifacts.artifacts.Count -eq 0) {
             Write-Host "No more artifacts found for workflow run $workflowRun"

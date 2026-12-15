@@ -159,6 +159,74 @@ Describe "FindSuccessfulMergeQueueRun" {
     }
 }
 
+Describe "GetArtifactsFromWorkflowRun page reuse" {
+    BeforeAll {
+        . (Join-Path $PSScriptRoot '../Actions/AL-Go-Helper.ps1')
+    }
+    BeforeEach {
+        InModuleScope Github-Helper { $script:WorkflowRunBranchCache = @{} }
+        Mock Write-Host -ModuleName Github-Helper {}
+        Mock InvokeWebRequest -ModuleName Github-Helper {
+            if ($uri -notlike '*/artifacts?*') { return @{ Content = '{"head_branch":"queue/branch"}' } }
+            $page = [int]([regex]::Match($uri, '&page=(\d+)').Groups[1].Value)
+            $pageArtifacts = @()
+            if ($page -le $script:artifactResponses.Count) { $pageArtifacts = @($script:artifactResponses[$page - 1]) }
+            @{ Content = @{ artifacts = $pageArtifacts } | ConvertTo-Json -Depth 5 }
+        }
+        $script:artifactResponses = @(
+            @(
+                @{ id = 1; name = 'P_Sub-queue_branch-Apps-1.0.0.1'; expired = $false }
+                @{ id = 2; name = 'P_Sub-queue_branch-Apps-1.0.0.2'; expired = $false }
+                @{ id = 3; name = 'P_Sub-queue_branch-TestApps-1.0.0.1'; expired = $false }
+                @{ id = 4; name = 'P_Sub-queue_branch-TestApps-1.0.0.2'; expired = $true; expired_at = 'yesterday' }
+                @{ id = 6; name = 'P_Sub-queue_branch-BuildOutput-PR-1'; expired = $false }
+                @{ id = 7; name = 'P_Sub-queue_branch-BuildOutput-PR-2'; expired = $false }
+                @{ id = 8; name = 'P_Sub-queue_branch-CleanApps-1.0.0.1'; expired = $false }
+                @{ id = 9; name = 'P_Sub-other_branch-Apps-1.0.0.1'; expired = $false }
+                @{ id = 10; name = 'Other-queue_branch-Apps-1.0.0.1'; expired = $false }
+            ),
+            @(@{ id = 5; name = 'P_Sub-queue_branch-Apps-1.0.0.3'; expired = $false }),
+            @()
+        )
+    }
+
+    It 'preserves matching, per-page version grouping, expiration and ambiguity without refetching shared pages' {
+        $pages = @{}
+        foreach ($case in @(
+            @{ mask = 'Apps'; ids = @(2, 5); expired = @() },
+            @{ mask = 'TestApps'; ids = @(); expired = @(4) },
+            @{ mask = 'BuildOutput'; ids = @(6, 7); expired = @() },
+            @{ mask = 'CleanApps'; ids = @(8); expired = @() },
+            @{ mask = 'Missing'; ids = @(); expired = @() }
+        )) {
+            $parameters = @{ workflowRun = '42'; token = 'dummy'; api_url = 'https://api.github.com'; repository = 'test/repo'; mask = $case.mask; projects = 'P/Sub' }
+            $uncachedExpired = @()
+            $cachedExpired = @()
+            $uncached = @(GetArtifactsFromWorkflowRun @parameters -expiredArtifacts ([ref]$uncachedExpired))
+            $cached = @(GetArtifactsFromWorkflowRun @parameters -expiredArtifacts ([ref]$cachedExpired) -artifactPages $pages)
+            (@($uncached | ForEach-Object id) -join ',') | Should -Be ($case.ids -join ',')
+            (@($cached | ForEach-Object id) -join ',') | Should -Be ($case.ids -join ',')
+            (@($uncachedExpired | ForEach-Object id) -join ',') | Should -Be ($case.expired -join ',')
+            (@($cachedExpired | ForEach-Object id) -join ',') | Should -Be ($case.expired -join ',')
+        }
+        # Five ordinary calls still fetch three pages each; all shared calls together fetch three.
+        Should -Invoke InvokeWebRequest -ModuleName Github-Helper -Times 18 -Exactly -ParameterFilter { $uri -like '*/artifacts?*' }
+        $pages.Count | Should -Be 3
+    }
+
+    It 'reuses an empty inventory but does not share it with another run or another invocation' {
+        $script:artifactResponses = @()
+        $pages = @{}
+        foreach ($mask in @('Apps', 'TestApps')) {
+            @(GetArtifactsFromWorkflowRun -workflowRun '42' -token 'dummy' -api_url 'https://api.github.com' -repository 'test/repo' -mask $mask -projects 'P/Sub' -artifactPages $pages) | Should -HaveCount 0
+        }
+        Should -Invoke InvokeWebRequest -ModuleName Github-Helper -Times 1 -Exactly -ParameterFilter { $uri -like '*/artifacts?*' }
+        GetArtifactsFromWorkflowRun -workflowRun '43' -token 'dummy' -api_url 'https://api.github.com' -repository 'test/repo' -mask 'Apps' -projects 'P/Sub' -artifactPages $pages
+        GetArtifactsFromWorkflowRun -workflowRun '42' -token 'dummy' -api_url 'https://api.github.com' -repository 'test/repo' -mask 'Apps' -projects 'P/Sub' -artifactPages @{}
+        Should -Invoke InvokeWebRequest -ModuleName Github-Helper -Times 3 -Exactly -ParameterFilter { $uri -like '*/artifacts?*' }
+    }
+}
+
 Describe "CheckBuildJobsInWorkflowRun" {
     It 'uses the specified api_url instead of GITHUB_API_URL' {
         $originalApiUrl = $ENV:GITHUB_API_URL

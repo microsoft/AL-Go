@@ -723,6 +723,7 @@ function Test-MergeQueueBaselineArtifacts {
     }
 
     # Check each required project/mode once; unrelated repository projects are not candidates for reuse.
+    $artifactPages = @{}
     foreach ($dimension in $requiredDimensions.Values) {
         $project = $dimension.project
         $buildMode = $dimension.buildMode
@@ -738,7 +739,7 @@ function Test-MergeQueueBaselineArtifacts {
         if ($dimension.buildOutput) { $masks += 'BuildOutput' }
         if ($projectSettings.generateDependencyArtifact) { $masks += 'Dependencies' }
         foreach ($mask in $masks) {
-            $artifacts = @(GetArtifactsFromWorkflowRun -workflowRun $candidate.id -token $token -api_url $env:GITHUB_API_URL -repository $env:GITHUB_REPOSITORY -mask "$prefix$mask" -projects $projectName)
+            $artifacts = @(GetArtifactsFromWorkflowRun -workflowRun $candidate.id -token $token -api_url $env:GITHUB_API_URL -repository $env:GITHUB_REPOSITORY -mask "$prefix$mask" -projects $projectName -artifactPages $artifactPages)
             if ($artifacts.Count -ne 1) {
                 OutputNotice "Merge-group run $($candidate.id) has no unique usable $prefix$mask artifact for $projectName."
                 return $false
