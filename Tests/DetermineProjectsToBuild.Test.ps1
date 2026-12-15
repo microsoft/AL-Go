@@ -475,6 +475,32 @@ Describe "Get-ProjectsToBuild" {
         Get-BuildAllProjects -baseFolder $baseFolder -modifiedFiles $modifiedFiles | Should -BeFalse
     }
 
+    It 'honors project fullBuildPatterns from workflow conditional settings for the current workflow: <workflow>' -TestCases @(
+        @{ workflow = 'Pull Request Build'; expectedProjects = @('Project1') }
+        @{ workflow = 'CI/CD'; expectedProjects = @() }
+    ) {
+        param($workflow, $expectedProjects)
+
+        $originalWorkflow = $env:GITHUB_WORKFLOW
+        try {
+            $env:GITHUB_WORKFLOW = $workflow
+            $projectSettings = @{ ConditionalSettings = @( @{ workflows = @('Pull Request Build'); settings = @{ fullBuildPatterns = @('src/Layers/DE/*') } } ) }
+            New-Item -Path "$baseFolder/Project1/.AL-Go/settings.json" -Value (ConvertTo-Json $projectSettings -Depth 99) -type File -Force
+            New-Item -Path "$baseFolder/Project2/.AL-Go/settings.json" -type File -Force
+
+            $alGoSettings = @{ projects = @(); powerPlatformSolutionFolder = ''; useProjectDependencies = $false; fullBuildPatterns = @() }
+            $env:Settings = ConvertTo-Json $alGoSettings -Depth 99 -Compress
+
+            $modifiedFiles = @('src/Layers/DE/BaseApp/x.al'.Replace('/', [System.IO.Path]::DirectorySeparatorChar))
+            $allProjects, $modifiedProjects, $projectsToBuild, $projectDependencies, $buildOrder = Get-ProjectsToBuild -baseFolder $baseFolder -modifiedFiles $modifiedFiles -buildAllProjects $false
+
+            $modifiedProjects | Should -BeExactly $expectedProjects
+        }
+        finally {
+            $env:GITHUB_WORKFLOW = $originalWorkflow
+        }
+    }
+
     It 'loads independent projects correctly, if useProjectDependencies is set to false' {
         # Two independent projects, no dependencies
         New-Item -Path "$baseFolder/Project1/.AL-Go/settings.json" -type File -Force
