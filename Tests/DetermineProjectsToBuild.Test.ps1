@@ -1453,6 +1453,45 @@ Describe "Get-UnmodifiedAppsFromBaselineWorkflowRun" {
         ($entries | Where-Object { $_ -like '*app1*' }) | Should -BeNullOrEmpty -Because 'app1 is modified'
     }
 
+    It 'downloads dependent apps only when mode is onlyModifiedApps' -TestCases @(
+        @{ mode = 'modifiedApps'; app2Downloaded = $false }
+        @{ mode = 'onlyModifiedApps'; app2Downloaded = $true }
+    ) {
+        param($mode, $app2Downloaded)
+        $repoSettings = @{ fullBuildPatterns = @(); projects = @(); powerPlatformSolutionFolder = ''; useProjectDependencies = $false; incrementalBuilds = @{ onPull_Request = $true; mode = $mode } }
+        New-Item -Path "$baseFolder/.github/AL-Go-Settings.json" -Value (ConvertTo-Json $repoSettings -Depth 10) -type File -Force | Out-Null
+        New-Item -Path "$baseFolder/.AL-Go/settings.json" -Value (ConvertTo-Json @{} -Depth 10) -type File -Force | Out-Null
+
+        # app2 depends on app1, app3 is independent
+        $app1Id = [guid]::NewGuid().ToString()
+        $apps = @(
+            @{ id = $app1Id; name = 'app1'; publisher = 'Test'; version = '1.0.0.0'; dependencies = @() }
+            @{ id = [guid]::NewGuid().ToString(); name = 'app2'; publisher = 'Test'; version = '1.0.0.0'; dependencies = @(@{ id = $app1Id; name = 'app1'; publisher = 'Test'; version = '1.0.0.0' }) }
+            @{ id = [guid]::NewGuid().ToString(); name = 'app3'; publisher = 'Test'; version = '1.0.0.0'; dependencies = @() }
+        )
+        $apps | ForEach-Object {
+            New-Item -Path "$baseFolder/$($_.name)/app.json" -Value (ConvertTo-Json $_ -Depth 10) -type File -Force | Out-Null
+        }
+
+        $env:Settings = ConvertTo-Json $repoSettings -Depth 99 -Compress
+
+        $buildArtifactFolder = Join-Path $baseFolder '.buildartifacts'
+        New-Item -Path $buildArtifactFolder -ItemType Directory -Force | Out-Null
+
+        $sep = [System.IO.Path]::DirectorySeparatorChar
+        Get-UnmodifiedAppsFromBaselineWorkflowRun `
+            -token 'fake-token' `
+            -settings @{ appFolders = @('.\app1', '.\app2', '.\app3'); testFolders = @(); bcptTestFolders = @(); incrementalBuilds = @{ mode = $mode } } `
+            -baseFolder $baseFolder -project '' -baselineWorkflowRunId '12345' `
+            -modifiedFiles @("app1${sep}MyCodeunit.al") `
+            -buildArtifactFolder $buildArtifactFolder -buildMode 'Default' -projectPath $baseFolder
+
+        $entries = Get-DownloadEntries -section 'appFolders' -output $script:capturedOutput
+        ($entries | Where-Object { $_ -like '*app1*' }) | Should -BeNullOrEmpty -Because 'app1 is modified'
+        ($entries | Where-Object { $_ -like '*app3*' }) | Should -Not -BeNullOrEmpty -Because 'app3 is unmodified and independent'
+        [bool]($entries | Where-Object { $_ -like '*app2*' }) | Should -Be $app2Downloaded
+    }
+
     AfterEach {
         Remove-Item $baseFolder -Force -Recurse
     }

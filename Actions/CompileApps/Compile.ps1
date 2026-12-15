@@ -156,7 +156,7 @@ try {
     $testFoldersToBuild = $settings.testFolders
     $bcptTestFoldersToBuild = $settings.bcptTestFolders
 
-    if ($baselineWorkflowSHA -and $baselineWorkflowRunId -ne '0' -and $settings.incrementalBuilds.mode -eq 'modifiedApps') {
+    if ($baselineWorkflowSHA -and $baselineWorkflowRunId -ne '0' -and $settings.incrementalBuilds.mode -in @('modifiedApps', 'onlyModifiedApps')) {
         try {
             $modifiedFiles = @(Get-ModifiedFiles -baselineSHA $baselineWorkflowSHA)
             OutputMessageAndArray -message "Modified files" -arrayOfStrings $modifiedFiles
