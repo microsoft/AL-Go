@@ -601,9 +601,13 @@ function Get-IncrementalBuildInfo {
     $allProjects, $modifiedProjects, $projectsToBuild, $projectDependencies, $buildOrder = Get-ProjectsToBuild -baseFolder $baseFolder -buildAllProjects ($buildAllProjects -or $publishSkippedProjects) -modifiedFiles $modifiedFiles -maxBuildDepth $maxBuildDepth
     Write-Host "::endgroup::"
     return @{
-        buildAllProjects = $buildAllProjects; modifiedFiles = $modifiedFiles
-        allProjects = $allProjects; modifiedProjects = $modifiedProjects; projectsToBuild = $projectsToBuild
-        projectDependencies = $projectDependencies; buildOrder = $buildOrder
+        buildAllProjects = $buildAllProjects
+        modifiedFiles = $modifiedFiles
+        allProjects = $allProjects
+        modifiedProjects = $modifiedProjects
+        projectsToBuild = $projectsToBuild
+        projectDependencies = $projectDependencies
+        buildOrder = $buildOrder
     }
 }
 
