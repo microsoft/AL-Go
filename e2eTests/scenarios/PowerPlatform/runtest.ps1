@@ -76,8 +76,11 @@ foreach($sourceRepo in $repositories) {
     $settings = Get-Content -Path '.github/AL-Go-Settings.json' -Raw | ConvertFrom-Json
     Write-Host "PowerPlatform Solution Folder: $($settings.powerPlatformSolutionFolder)"
 
-    # Upgrade AL-Go System Files to test version
+    # Upgrade through the public template so the updater supports private templates.
     SetRepositorySecret -repository $repository -name 'GHTOKENWORKFLOW' -value $algoauthapp
+    RunUpdateAlGoSystemFiles -directCommit -templateUrl 'https://github.com/microsoft/AL-Go-PTE@main' -wait -repository $repository | Out-Null
+
+    # Upgrade AL-Go System Files to test version
     RunUpdateAlGoSystemFiles -directCommit -templateUrl $template -wait -repository $repository | Out-Null
 
     CancelAllWorkflows -repository $repository

@@ -6,7 +6,7 @@ BeforeAll {
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $script:originalLocation = Get-Location
     $script:originalEnvironment = @{}
-    foreach ($name in @('TEMP', 'TMP', 'TMPDIR', 'GH_TOKEN', 'GITHUB_WORKSPACE', 'GITHUB_OUTPUT')) {
+    foreach ($name in @('TEMP', 'TMP', 'TMPDIR', 'GH_TOKEN', 'GITHUB_WORKSPACE', 'GITHUB_OUTPUT', 'GITHUB_STEP_SUMMARY', '_scenariosFilter', '_gitHubPackagesTokenAvailable', 'TestUpgradesFromVersion')) {
         $script:originalEnvironment[$name] = [Environment]::GetEnvironmentVariable($name)
     }
 }
@@ -165,6 +165,108 @@ Describe 'E2E secret failure propagation' {
         finally {
             $global:LASTEXITCODE = 0
         }
+    }
+}
+
+Describe 'E2E scenario selection' {
+    BeforeAll {
+        . (Join-Path $PSScriptRoot '..\Actions\CheckForUpdates\yamlclass.ps1')
+        $workflow = [Yaml]::Load((Join-Path $PSScriptRoot '..\.github\workflows\E2E.yaml'))
+        $analyzeScript = $workflow.Get('jobs:/Analyze:/steps:/- name: Analyze/run: |/').content -join "`n"
+        $analyzeScript = $analyzeScript.Replace('${{ needs.Check.outputs.maxParallel }}', '2')
+    }
+
+    BeforeEach {
+        $env:GITHUB_WORKSPACE = Join-Path $TestDrive ([Guid]::NewGuid().ToString())
+        foreach ($scenario in @('GitHubPackages', 'ReferenceDocumentation', 'DisabledScenario')) {
+            $scenarioPath = Join-Path $env:GITHUB_WORKSPACE "e2eTests\scenarios\$scenario"
+            New-Item -Path $scenarioPath -ItemType Directory -Force | Out-Null
+            New-Item -Path (Join-Path $scenarioPath 'runtest.ps1') -ItemType File | Out-Null
+        }
+        '[{"scenario":"DisabledScenario","reason":"fixture"}]' |
+            Set-Content -Path (Join-Path $env:GITHUB_WORKSPACE 'e2eTests\disabled-scenarios.json') -Encoding UTF8
+        $env:GITHUB_OUTPUT = Join-Path $env:GITHUB_WORKSPACE 'output'
+        $env:GITHUB_STEP_SUMMARY = Join-Path $env:GITHUB_WORKSPACE 'summary'
+        $env:TestUpgradesFromVersion = 'v9.0'
+        Mock Import-Module {}
+        Mock gh { "v9.0`tLatest" }
+        Mock Write-Host {}
+    }
+
+    It 'selects <expected> with filter <filter> and PAT availability <available>' -TestCases @(
+        @{ filter = '*'; available = 'false'; expected = 'ReferenceDocumentation'; skipped = $true }
+        @{ filter = '*'; available = 'true'; expected = 'GitHubPackages,ReferenceDocumentation'; skipped = $false }
+        @{ filter = 'GitHubPackages'; available = 'false'; expected = ''; skipped = $true }
+        @{ filter = 'ReferenceDocumentation'; available = 'false'; expected = 'ReferenceDocumentation'; skipped = $false }
+        @{ filter = 'NoMatch'; available = 'true'; expected = ''; skipped = $false }
+    ) {
+        Param($filter, $available, $expected, $skipped)
+        $env:_scenariosFilter = $filter
+        $env:_gitHubPackagesTokenAvailable = $available
+
+        & ([scriptblock]::Create($analyzeScript))
+
+        $output = Get-Content -Path $env:GITHUB_OUTPUT -Encoding UTF8
+        $matrix = ($output | Where-Object { $_ -like 'scenarios=*' }).Substring(10) | ConvertFrom-Json | ConvertTo-HashTable -recurse
+        $selected = @($matrix.matrix.include | ForEach-Object { $_.Scenario })
+        ($selected | Sort-Object) -join ',' | Should -Be $expected
+        $output | Should -Contain "scenarioCount=$($selected.Count)"
+        Test-Path -LiteralPath $env:GITHUB_STEP_SUMMARY | Should -Be $skipped
+        if ($skipped) {
+            Get-Content -Path $env:GITHUB_STEP_SUMMARY -Encoding UTF8 -Raw | Should -Match 'Skipping GitHubPackages.*missing or empty'
+            Should -Invoke Write-Host -Times 1 -Exactly -ParameterFilter { $Object -like '::Notice::Skipping GitHubPackages*' }
+        }
+    }
+}
+
+Describe 'Reference documentation Pages setup' {
+    BeforeAll {
+        $scenario = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\e2eTests\scenarios\ReferenceDocumentation\runtest.ps1') -Raw -Encoding UTF8
+        $start = $scenario.IndexOf('# Set GitHub Pages in repository')
+        $end = $scenario.IndexOf('# Add setting to deploy to GitHub Pages', $start)
+        $pagesSetup = [scriptblock]::Create($scenario.Substring($start, $end - $start))
+    }
+
+    BeforeEach {
+        $repository = 'fixture-org/documentation'
+        $script:originalExitCode = $global:LASTEXITCODE
+        Mock gh {
+            $global:LASTEXITCODE = 0
+            if ($args.Count -eq 2) { '{"private":true}' }
+        }
+    }
+
+    AfterEach {
+        $global:LASTEXITCODE = $script:originalExitCode
+    }
+
+    It 'makes only the Pages site public and verifies the repository stays private' {
+        & $pagesSetup
+
+        Should -Invoke gh -Times 3 -Exactly
+        Should -Invoke gh -Times 1 -Exactly -ParameterFilter {
+            $args[2] -eq 'PUT' -and $args[3] -eq "/repos/$repository/pages" -and
+            $args[4] -eq '-F' -and $args[5] -eq 'public=true'
+        }
+        Should -Invoke gh -Times 1 -Exactly -ParameterFilter {
+            $args.Count -eq 2 -and $args[1] -eq "/repos/$repository"
+        }
+    }
+
+    It 'fails explicitly when Pages permissions or policy reject public access' {
+        Mock gh { $global:LASTEXITCODE = 1 } -ParameterFilter { $args[2] -eq 'PUT' }
+
+        { & $pagesSetup } | Should -Throw '*Check Pages permissions and organization policy*'
+        Should -Invoke gh -Times 2 -Exactly
+    }
+
+    It 'fails setup if the repository is not private' {
+        Mock gh {
+            $global:LASTEXITCODE = 0
+            '{"private":false}'
+        } -ParameterFilter { $args.Count -eq 2 }
+
+        { & $pagesSetup } | Should -Throw '*the source repository must remain private*'
     }
 }
 

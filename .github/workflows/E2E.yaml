@@ -82,10 +82,6 @@ jobs:
             Write-Host "::Error::In order to run end to end tests, you need a Secret called adminCenterApiCredentials"
             $err = $true
           }
-          if ('${{ Secrets.E2E_GHPackagesPAT }}' -eq '') {
-            Write-Host "::Error::In order to run end to end tests, you need a secret called E2E_GHPackagesPAT"
-            $err = $true
-          }
           if ('${{ Secrets.E2EAZURECREDENTIALS }}' -eq '') {
             Write-Host "::Error::In order to run end to end tests, you need a secret called E2EAZURECREDENTIALS"
             $err = $true
@@ -152,6 +148,7 @@ jobs:
       privatetestruns: ${{ steps.Analyze.outputs.privatetestruns }}
       releases: ${{ steps.Analyze.outputs.releases }}
       scenarios: ${{ steps.Analyze.outputs.scenarios }}
+      scenarioCount: ${{ steps.Analyze.outputs.scenarioCount }}
     steps:
       - name: Harden Runner
         if: github.repository_owner == 'microsoft'
@@ -175,6 +172,7 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           _scenariosFilter: ${{ github.event.inputs.scenariosFilter }}
+          _gitHubPackagesTokenAvailable: ${{ secrets.E2E_GHPackagesPAT != '' }}
         run: |
           $errorActionPreference = "Stop"; $ProgressPreference = "SilentlyContinue"; Set-StrictMode -Version 2.0
           $modulePath = Join-Path "." "e2eTests\e2eTestHelper.psm1" -resolve
@@ -261,7 +259,14 @@ jobs:
               Write-Host "  - $($_.scenario): $($_.reason)"
             }
           }
+          if ($filteredScenarios -contains 'GitHubPackages' -and $env:_gitHubPackagesTokenAvailable -ne 'true') {
+            $filteredScenarios = @($filteredScenarios | Where-Object { $_ -ne 'GitHubPackages' })
+            $message = 'Skipping GitHubPackages on Windows and Linux: E2E_GHPackagesPAT is missing or empty. Package authentication and publishing will not be tested.'
+            Write-Host "::Notice::$message"
+            Add-Content -Encoding UTF8 -Path $env:GITHUB_STEP_SUMMARY -Value $message
+          }
           Write-Host "Scenarios to run: $($filteredScenarios -join ', ')"
+          Add-Content -Encoding UTF8 -Path $env:GITHUB_OUTPUT -Value "scenarioCount=$($filteredScenarios.Count)"
 
           $scenariosJson = @{
             "matrix" = @{
@@ -276,7 +281,7 @@ jobs:
   ScenariosOnWindows:
     runs-on: [ windows-latest ]
     needs: [ Check, SetupRepositories, Analyze ]
-    if: github.event.inputs.runScenarios == 'true'
+    if: github.event.inputs.runScenarios == 'true' && needs.Analyze.outputs.scenarioCount > 0
     strategy: ${{ fromJson(needs.Analyze.outputs.scenarios) }}
     steps:
       - name: Harden Runner
@@ -313,7 +318,7 @@ jobs:
   ScenariosOnLinux:
     runs-on: [ windows-latest ]
     needs: [ Check, SetupRepositories, Analyze ]
-    if: github.event.inputs.runScenarios == 'true'
+    if: github.event.inputs.runScenarios == 'true' && needs.Analyze.outputs.scenarioCount > 0
     strategy: ${{ fromJson(needs.Analyze.outputs.scenarios) }}
     steps:
       - name: Harden Runner

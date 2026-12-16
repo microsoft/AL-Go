@@ -152,8 +152,16 @@ else {
 TestNumberOfRuns -expectedNumberOfRuns $runs -repository $repository
 Test-ArtifactsFromRun -runid $run.id -expectedArtifacts @{"Apps"=2;"TestApps"=1} -expectedNumberOfTests $expectedNumberOfTests -folder 'artifacts' -repoVersion '1.0' -appVersion ''
 
-# Create Release
-RunCreateRelease -buildVersion "1.0.$($runs-3).0" -name 'v1.0' -tag '1.0.0' -wait -branch $branch | Out-Null
+# Create Release from the freshly downloaded Apps artifacts, preserving rerun revisions.
+$buildVersions = @(Get-ChildItem -LiteralPath 'artifacts' -Directory | ForEach-Object {
+    if ($_.Name -match '-Apps-(\d+\.\d+\.\d+\.\d+)$') {
+        $matches[1]
+    }
+} | Sort-Object -Unique)
+if ($buildVersions.Count -ne 1) {
+    throw "Expected one Apps artifact build version from run $($run.id), found $($buildVersions.Count): $($buildVersions -join ', ')."
+}
+RunCreateRelease -buildVersion $buildVersions[0] -name 'v1.0' -tag '1.0.0' -wait -branch $branch | Out-Null
 $runs++
 
 # Create New App

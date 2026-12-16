@@ -28,7 +28,7 @@ Write-Host -ForegroundColor Yellow @'
 # This test tests the following scenario:
 #
 #  - Create a new repository based on the PTE template with 1 app
-#  - Enable GitHub pages (set to GitHub Actions)
+#  - Enable public GitHub Pages (set to GitHub Actions), keeping the repository private
 #  - Run the "CI/CD" workflow
 #  - Run the Deploy Reference Documentation workflow
 #  - Check github pages website generated
@@ -87,6 +87,20 @@ Test-ArtifactsFromRun -runid $run.id -folder 'artifacts' -expectedArtifacts @{"A
 
 # Set GitHub Pages in repository to GitHub Actions
 gh api --method POST /repos/$repository/pages -f build_type=workflow | Out-Null
+if ($LASTEXITCODE -ne 0) {
+    throw "Failed to enable GitHub Pages for $repository."
+}
+
+# Only the synthetic documentation site is public, not the repository.
+gh api --method PUT /repos/$repository/pages -F public=true | Out-Null
+if ($LASTEXITCODE -ne 0) {
+    throw "Failed to make the test Pages site public for $repository. Check Pages permissions and organization policy; repository visibility must remain private."
+}
+$repositoryInfo = gh api /repos/$repository | ConvertFrom-Json | ConvertTo-HashTable -recurse
+if ($LASTEXITCODE -ne 0) {
+    throw "Failed to verify repository visibility for $repository."
+}
+$repositoryInfo.private | Should -BeTrue -Because 'the source repository must remain private'
 
 # Add setting to deploy to GitHub Pages
 Pull
@@ -97,7 +111,11 @@ CommitAndPush -commitMessage 'DeployToGitHubPages'
 RunDeployReferenceDocumentation -repository $repository -wait | Out-Null
 
 # Get Pages URL and read the content
-$pagesInfo = gh api /repos/$repository/pages | ConvertFrom-Json
+$pagesInfo = gh api /repos/$repository/pages | ConvertFrom-Json | ConvertTo-HashTable -recurse
+if ($LASTEXITCODE -ne 0) {
+    throw "Failed to read GitHub Pages settings for $repository."
+}
+$pagesInfo.public | Should -BeTrue -Because 'the synthetic Pages site must allow anonymous content assertions'
 $html = (Invoke-WebRequest -Uri $pagesInfo.html_url -UseBasicParsing).Content
 $html | Should -belike "*Documentation for $repository*"
 
@@ -113,7 +131,11 @@ CommitAndPush -commitMessage 'Continuous Deployment of ALDoc'
 WaitAllWorkflows -repository $repository -noError
 
 # Get Pages URL and read the content
-$pagesInfo = gh api /repos/$repository/pages | ConvertFrom-Json
+$pagesInfo = gh api /repos/$repository/pages | ConvertFrom-Json | ConvertTo-HashTable -recurse
+if ($LASTEXITCODE -ne 0) {
+    throw "Failed to read GitHub Pages settings for $repository."
+}
+$pagesInfo.public | Should -BeTrue -Because 'the synthetic Pages site must allow anonymous content assertions'
 $html = (Invoke-WebRequest -Uri $pagesInfo.html_url -UseBasicParsing).Content
 $html | Should -belike "*Documentazione per $repository*"
 
