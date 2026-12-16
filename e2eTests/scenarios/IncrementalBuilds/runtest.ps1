@@ -54,6 +54,12 @@ Write-Host -ForegroundColor Yellow @'
 #  - Check artifacts generated - all apps in P1 should be from previous build. All apps in P2 should have a new version number
 #  - Modify app4 in P1 in a commit and wait for CI/CD workflow to finish
 #  - Check artifacts generated - all apps should have a new version number (even though no apps are depending on app4)
+#  - Set incremental builds mode to onlyModifiedApps
+#  - Check artifacts generated - all apps should have a new version number
+#  - Modify app2 in a commit and wait for CI/CD workflow to finish
+#  - Check artifacts generated - only app2 should have a new version number, dependent apps (app3 and apps in P2) should come from previous build
+#  - Modify one app in P2 in a commit and wait for CI/CD workflow to finish
+#  - Check artifacts generated - only the modified app in P2 should have a new version number
 #  - Disable incremental builds
 #  - Modify app3 in a commit and wait for CI/CD workflow to finish
 #  - Check artifacts generated - all apps should have a new version number
@@ -294,6 +300,46 @@ Test-ArtifactsFromRun -runid $run.id -folder '.artifacts' -expectedArtifacts @{
     "P2-main-Apps-*_1.0.14.0.app" = ($x*3)
 }
 
+# Set incremental builds mode to onlyModifiedApps
+Pull
+$run = Add-PropertiesToJsonFile -path '.github/AL-Go-Settings.json' -properties @{ "incrementalBuilds" = @{ "onPush" = $true; "mode" = "onlyModifiedApps" } } -commit -wait
+# Check that all apps are rebuilt with a new version number
+Test-ArtifactsFromRun -runid $run.id -folder '.artifacts' -expectedArtifacts @{
+    "P1-main-*.app" = 4
+    "P2-main-*.app" = ($x*3)
+    "P1-main-Apps-*_1.0.15.0.app" = 4
+    "P2-main-Apps-*_1.0.15.0.app" = ($x*3)
+}
+
+# Modify app2 in a commit and wait for CI/CD workflow to finish
+$run = ModifyAppInFolder -folder 'P1/app2' -name 'app2' -message "mode=onlyModifiedApps" -commit -wait
+
+# Check artifacts generated - only app2 should have a new version number. Dependent apps (app3 and apps in P2) should come from previous build
+Test-ArtifactsFromRun -runid $run.id -folder '.artifacts' -expectedArtifacts @{
+    "P1-main-*.app" = 4
+    "P2-main-*.app" = ($x*3)
+    "P1-main-Apps-*_app1_1.0.15.0.app" = 1
+    "P1-main-Apps-*_app2_1.0.16.0.app" = 1
+    "P1-main-Apps-*_app3_1.0.15.0.app" = 1
+    "P1-main-Apps-*_app4_1.0.15.0.app" = 1
+    "P2-main-Apps-*_1.0.15.0.app" = ($x*3)
+}
+
+# Modify one app in P2 in a commit and wait for CI/CD workflow to finish
+$run = ModifyAppInFolder -folder 'P2/appx001-2' -name 'appx001-2' -commit -wait
+
+# Check artifacts generated - only the modified app in P2 should have a new version number - the rest should be from previous builds
+Test-ArtifactsFromRun -runid $run.id -folder '.artifacts' -expectedArtifacts @{
+    "P1-main-*.app" = 4
+    "P2-main-*.app" = ($x*3)
+    "P1-main-Apps-*_app1_1.0.15.0.app" = 1
+    "P1-main-Apps-*_app2_1.0.16.0.app" = 1
+    "P1-main-Apps-*_app3_1.0.15.0.app" = 1
+    "P1-main-Apps-*_app4_1.0.15.0.app" = 1
+    "P2-main-Apps-*_appx001-2_1.0.17.0.app" = 1
+    "P2-main-Apps-*_1.0.15.0.app" = ($x*3-1)
+}
+
 # Turn off incremental builds
 Pull
 $null = Add-PropertiesToJsonFile -path '.github/AL-Go-Settings.json' -properties @{ "incrementalBuilds" = @{ "onPush" = $false; "mode" = "modifiedApps" } } -commit -wait
@@ -305,8 +351,8 @@ $run = ModifyAppInFolder -folder 'P1/app2' -name 'app2' -commit -wait -message "
 Test-ArtifactsFromRun -runid $run.id -folder '.artifacts' -expectedArtifacts @{
     "P1-main-*.app" = 4
     "P2-main-*.app" = ($x*3)
-    "P1-main-Apps-*_1.0.16.0.app" = 4
-    "P2-main-Apps-*_1.0.16.0.app" = ($x*3)
+    "P1-main-Apps-*_1.0.19.0.app" = 4
+    "P2-main-Apps-*_1.0.19.0.app" = ($x*3)
 }
 
 # Cleanup repositories
