@@ -688,7 +688,7 @@
                         "modifiedApps",
                         "onlyModifiedApps"
                     ],
-                    "description": "The mode for incremental builds. modifiedProjects rebuilds all apps in modified projects and depending projects. modifiedApps rebuilds modified apps and all apps depending on them. onlyModifiedApps rebuilds only modified apps; all other apps are reused from the baseline build."
+                    "description": "The mode for incremental builds. modifiedProjects rebuilds all apps in modified projects and depending projects. modifiedApps rebuilds modified apps and all apps depending on them. onlyModifiedApps rebuilds only modified apps; all other apps are reused from the baseline build. See https://aka.ms/ALGoSettings#incrementalBuilds"
                 }
             },
             "required": [
