@@ -31,6 +31,7 @@ When reviewing changes:
 1. Confirm that any new or modified settings are both documented and added to the schema, with aligned descriptions and correct metadata (type/default/enum/required). See [Documentation.md](./Documentation.md).
 1. Confirm that new public functions have appropriate documentation, including accurate comment-based help (parameter names and descriptions kept in sync with the implementation).
 1. Confirm that new or significantly changed workflows/templates and other user-facing behaviors are documented in the appropriate scenario files and/or `README.md`, and that any breaking changes are called out in `RELEASENOTES.md`.
+1. Check changed links in `RELEASENOTES.md` against the portability rule in [Documentation.md](./Documentation.md).
 
 ## Key Repository Knowledge
 

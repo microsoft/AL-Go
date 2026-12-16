@@ -17,19 +17,19 @@ The settings schema now recognizes `enableAppSourceCop`, `enablePerTenantExtensi
 
 ### Job-owned cleanup on shared self-hosted runners
 
-Build jobs now use unique resource names and job-specific cleanup to avoid removing another job's containers or compiler folders. Automatic stopped-container maintenance is restricted to AL-Go-labeled containers, using `cacheKeepDays` retention. See [shared-host cleanup](Scenarios/SelfHostedGitHubRunner.md#shared-host-resource-ownership-and-cleanup).
+Build jobs now use unique resource names and job-specific cleanup to avoid removing another job's containers or compiler folders. Automatic stopped-container maintenance is restricted to AL-Go-labeled containers, using `cacheKeepDays` retention. See [shared-host cleanup](https://github.com/microsoft/AL-Go/blob/main/Scenarios/SelfHostedGitHubRunner.md#shared-host-resource-ownership-and-cleanup).
 
 ### PTE deployment on BC 29 and later
 
 AL-Go now uses the Admin Center API for PTE deployment on BC 29 and later. Earlier versions continue using Automation; on BC 29+, an initial authentication or authorization failure falls back to Automation with a warning.
 
-**Update your deployment authorization:** S2S requires `AdminCenter.ReadWrite.All`, tenant admin consent and registration under **Authorized Microsoft Entra apps**. See [deployment setup](Workshop/ContinuousDeployment.md#pte-deployment-authorization).
+**Update your deployment authorization:** S2S requires `AdminCenter.ReadWrite.All`, tenant admin consent and registration under **Authorized Microsoft Entra apps**. See [deployment setup](https://github.com/microsoft/AL-Go/blob/main/Workshop/ContinuousDeployment.md#pte-deployment-authorization).
 
 Automation's PTE upload endpoint is [deprecated for removal in 2027 release wave 1](https://learn.microsoft.com/en-us/dynamics365/business-central/dev-itpro/administration/resources/dynamics_extensionupload).
 
-Admin Center deployments rely on Business Central's background cleanup of old app versions rather than `unpublishOldVersions`. See [cleanup behavior](Workshop/ContinuousDeployment.md#old-published-versions).
+Admin Center deployments rely on Business Central's background cleanup of old app versions rather than `unpublishOldVersions`. See [cleanup behavior](https://github.com/microsoft/AL-Go/blob/main/Workshop/ContinuousDeployment.md#old-published-versions).
 
-Optional repository settings below show the defaults; ordinary deployments need no configuration. Customize the Admin service target or the per-app, post-upload wait (`30` minutes; `0` disables this limit, subject to the job timeout). See [configuration](Workshop/ContinuousDeployment.md#custom-deployment-targets).
+Optional repository settings below show the defaults; ordinary deployments need no configuration. Customize the Admin service target or the per-app, post-upload wait (`30` minutes; `0` disables this limit, subject to the job timeout). See [configuration](https://github.com/microsoft/AL-Go/blob/main/Workshop/ContinuousDeployment.md#custom-deployment-targets).
 
 ```json
 {
@@ -67,7 +67,7 @@ Optional repository settings below show the defaults; ordinary deployments need 
 
 ### Optional draft PR build skipping
 
-The new `skipDraftPullRequests` setting (default `false`) lets PTE and AppSource repositories skip AL-Go's built-in PR build jobs while a pull request is draft and build when it is marked ready for review. Custom jobs remain user-managed and are not modified. Default behavior and merge-queue builds are unchanged. Run **Update AL-Go System Files** after changing the setting. See [skipDraftPullRequests](Scenarios/settings.md#skipDraftPullRequests).
+The new `skipDraftPullRequests` setting (default `false`) lets PTE and AppSource repositories skip AL-Go's built-in PR build jobs while a pull request is draft and build when it is marked ready for review. Custom jobs remain user-managed and are not modified. Default behavior and merge-queue builds are unchanged. Run **Update AL-Go System Files** after changing the setting. See [skipDraftPullRequests](https://aka.ms/algosettings#skipDraftPullRequests).
 
 ### Separate test execution from RunPipeline (PREVIEW)
 
@@ -84,13 +84,13 @@ The `DeployTo<environment>` setting now supports an opt-in `unpublishOldVersions
 
 ### Settings sources in workflow logs
 
-The ReadSettings action now writes a **Settings sources** group to the workflow log for all resolved settings, including nested properties. It shows which defaults, files, and variables contributed to each setting without printing values in the group. Merged arrays and objects can list multiple sources; computed values retain their earlier source followed by their derivation. An accepted `overwriteSettings` replacement starts a new source list. See [Settings sources in workflow logs](Scenarios/settings.md#settings-sources).
+The ReadSettings action now writes a **Settings sources** group to the workflow log for all resolved settings, including nested properties. It shows which defaults, files, and variables contributed to each setting without printing values in the group. Merged arrays and objects can list multiple sources; computed values retain their earlier source followed by their derivation. An accepted `overwriteSettings` replacement starts a new source list. See [Settings sources in workflow logs](https://aka.ms/algosettings#settings-sources).
 
 Source tracing is emitted after action-level transformations and includes pull-request or merge-group overrides and versioning-strategy build/revision calculations, so attribution reflects the exported settings.
 
 ### Protected settings
 
-The optional `protectedSettings` array lets a settings source retain a value when a later source attempts to change it. For example, `{"protectedSettings":["country"],"country":"de"}` keeps `country` at `de` unless the later source also supplies and protects `country`. `overwriteSettings` alone does not bypass protection. This also applies to `customSettings` and to matching `ConditionalSettings`; nested properties can be protected within their parent object. The ReadSettings action reports each skipped override in a notice naming the sources, not the value. See [Protected settings](Scenarios/settings.md#protectedSettings) for examples and nested-object behavior.
+The optional `protectedSettings` array lets a settings source retain a value when a later source attempts to change it. For example, `{"protectedSettings":["country"],"country":"de"}` keeps `country` at `de` unless the later source also supplies and protects `country`. `overwriteSettings` alone does not bypass protection. This also applies to `customSettings` and to matching `ConditionalSettings`; nested properties can be protected within their parent object. The ReadSettings action reports each skipped override in a notice naming the sources, not the value. See [Protected settings](https://aka.ms/algosettings#protectedSettings) for examples and nested-object behavior.
 
 The meta settings `ConditionalSettings`, `overwriteSettings`, and `protectedSettings` cannot themselves be protected or overwritten. Listing any of them in either control is ignored. The `ConditionalSettings` array still merges into resolved settings and retains its source history, while conditional blocks continue to be evaluated per source. Both controls remain supported inside matching blocks' `settings` objects.
 
@@ -103,7 +103,7 @@ AL-Go for GitHub is now supported on GitHub Enterprise Edition with data residen
 
 ### Copilot code review for AL pull requests
 
-AL-Go repositories can now opt in to AI-powered review of AL pull requests, with configurable models, target branches, excluded authors, and BCQuality skills and knowledge. See [Enable Copilot code review](Scenarios/Agents/CopilotCodeReview.md) for setup, organization policy requirements, and operational details.
+AL-Go repositories can now opt in to AI-powered review of AL pull requests, with configurable models, target branches, excluded authors, and BCQuality skills and knowledge. See [Enable Copilot code review](https://github.com/microsoft/AL-Go/blob/main/Scenarios/Agents/CopilotCodeReview.md) for setup, organization policy requirements, and operational details.
 
 ### Issues
 
@@ -711,7 +711,7 @@ AL-Go for GitHub now supports incremental builds, which means that unchanged pro
 
 ### Support for GitHub App authentication
 
-AL-Go for GitHub now supports using a GitHub App specification as the GhTokenWorkflow secret for a more secure way of allowing repositories to run Update AL-Go System Files and other workflows which are creating commits and pull requests. See [this description](https://github.com/microsoft/AL-Go/blob/main/Scenarios/GhTokenWorkflow.md) to learn how to use GitHub App authentication.
+AL-Go for GitHub now supports using a GitHub App specification as the GhTokenWorkflow secret for a more secure way of allowing repositories to run Update AL-Go System Files and other workflows which are creating commits and pull requests. See the [GhTokenWorkflow secret documentation](https://aka.ms/algosecrets#GhTokenWorkflow) and the [GitHub App authentication walkthrough](https://github.com/microsoft/AL-Go/blob/main/Scenarios/GhTokenWorkflow.md).
 
 ### Support for embedded secrets in installApps and installTestApps settings
 
@@ -780,7 +780,7 @@ In v6.1 we added experimental support for Git submodules - this did however only
 ### New Project Settings
 
 - `pageScriptingTests` should be an array of page scripting test file specifications, relative to the AL-Go project. Examples of file specifications: `recordings/my*.yml` (for all yaml files in the recordings subfolder matching my\*.yml), `recordings` (for all \*.yml files in the recordings subfolder) or `recordings/test.yml` (for a single yml file)
-- `doNotRunPageScriptingTests` can force the pipeline to NOT run the page scripting tests specified in pageScriptingTests. Note this setting can be set in a [workflow specific settings file](#where-are-the-settings-located) to only apply to that workflow
+- `doNotRunPageScriptingTests` can force the pipeline to NOT run the page scripting tests specified in pageScriptingTests. Note this setting can be set in a [workflow specific settings file](https://aka.ms/algosettings#where-are-the-settings-located) to only apply to that workflow
 - `restoreDatabases` should be an array of events, indicating when you want to start with clean databases in the container. Possible events are: `BeforeBcpTests`, `BeforePageScriptingTests`, `BeforeEachTestApp`, `BeforeEachBcptTestApp`, `BeforeEachPageScriptingTest`
 
 ### New Repository Settings
@@ -850,7 +850,7 @@ AL-Go for GitHub relies on specific PowerShell modules, and the minimum versions
 
 ### Support managed identities and federated credentials
 
-All authentication context secrets now supports managed identities and federated credentials. See more [here](Scenarios/secrets.md). Furthermore, you can now use https://aka.ms/algosecrets#authcontext to learn more about the formatting of that secret.
+All authentication context secrets now support managed identities and federated credentials. See the [secrets reference](https://aka.ms/algosecrets) and [AuthContext formatting](https://aka.ms/algosecrets#AuthContext).
 
 ### Business Central Performance Toolkit Test Result Viewer
 
@@ -1179,10 +1179,10 @@ You cannot get to any secrets that weren't requested by AL-Go for GitHub.
 
 ### Issues
 
-Issue #446 Wrong NewLine character in Release Notes
-Issue #453 DeliverToStorage - override fails reading secrets
-Issue #434 Use gh auth token to get authentication token instead of gh auth status
-Issue #501 The Create New App action will now use 22.0.0.0 as default application reference and include NoImplicitwith feature.
+Issue [#446](https://github.com/microsoft/AL-Go/issues/446) Wrong NewLine character in Release Notes
+Issue [#453](https://github.com/microsoft/AL-Go/issues/453) DeliverToStorage - override fails reading secrets
+Issue [#434](https://github.com/microsoft/AL-Go/issues/434) Use gh auth token to get authentication token instead of gh auth status
+Issue [#501](https://github.com/microsoft/AL-Go/issues/501) The Create New App action will now use 22.0.0.0 as default application reference and include NoImplicitwith feature.
 
 ### New behavior
 
@@ -1235,7 +1235,7 @@ Open Workflow details to get the device Code for authentication in the job summa
 
 ### Issues
 
-- Issue #391 Create release action - CreateReleaseBranch error
+- Issue [#391](https://github.com/microsoft/AL-Go/issues/391) Create release action - CreateReleaseBranch error
 - Issue 434 Building local DevEnv, downloading dependencies: Authentication fails when using "gh auth status"
 
 ### Changes to Pull Request Process
@@ -1257,13 +1257,13 @@ Build modes can now be specified per project
 
 ### Issues
 
-- Issue #171 create a workspace file when creating a project
-- Issue #356 Publish to AppSource fails in multi project repo
-- Issue #358 Publish To Environment Action stopped working in v2.3
-- Issue #362 Support for EnableTaskScheduler
-- Issue #360 Creating a release and deploying from a release branch
-- Issue #371 'No previous release found' for builds on release branches
-- Issue #376 CICD jobs that are triggered by the pull request trigger run directly to an error if title contains quotes
+- Issue [#171](https://github.com/microsoft/AL-Go/issues/171) create a workspace file when creating a project
+- Issue [#356](https://github.com/microsoft/AL-Go/issues/356) Publish to AppSource fails in multi project repo
+- Issue [#358](https://github.com/microsoft/AL-Go/issues/358) Publish To Environment Action stopped working in v2.3
+- Issue [#362](https://github.com/microsoft/AL-Go/issues/362) Support for EnableTaskScheduler
+- Issue [#360](https://github.com/microsoft/AL-Go/issues/360) Creating a release and deploying from a release branch
+- Issue [#371](https://github.com/microsoft/AL-Go/issues/371) 'No previous release found' for builds on release branches
+- Issue [#376](https://github.com/microsoft/AL-Go/issues/376) CICD jobs that are triggered by the pull request trigger run directly to an error if title contains quotes
 
 ### Release Branches
 
@@ -1303,13 +1303,13 @@ ReadSettings has been refactored to allow organization wide settings to be added
 
 ### Issues
 
-- Issue #312 Branching enhancements
-- Issue #229 Create Release action tags wrong commit
-- Issue #283 Create Release workflow uses deprecated actions
-- Issue #319 Support for AssignPremiumPlan
-- Issue #328 Allow multiple projects in AppSource App repo
-- Issue #344 Deliver To AppSource on finding app.json for the app
-- Issue #345 LocalDevEnv.ps1 can't Dowload the file license file
+- Issue [#312](https://github.com/microsoft/AL-Go/issues/312) Branching enhancements
+- Issue [#229](https://github.com/microsoft/AL-Go/issues/229) Create Release action tags wrong commit
+- Issue [#283](https://github.com/microsoft/AL-Go/issues/283) Create Release workflow uses deprecated actions
+- Issue [#319](https://github.com/microsoft/AL-Go/issues/319) Support for AssignPremiumPlan
+- Issue [#328](https://github.com/microsoft/AL-Go/issues/328) Allow multiple projects in AppSource App repo
+- Issue [#344](https://github.com/microsoft/AL-Go/issues/344) Deliver To AppSource on finding app.json for the app
+- Issue [#345](https://github.com/microsoft/AL-Go/issues/345) LocalDevEnv.ps1 can't Dowload the file license file
 
 ### New Settings
 
@@ -1318,7 +1318,7 @@ New Repo setting: unusedALGoSystemFiles is an array of AL-Go System Files, which
 
 ### Build modes support
 
-AL-Go projects can now be built in different modes, by specifying the _buildModes_ setting in AL-Go-Settings.json. Read more about build modes in the [Basic Repository settings](https://github.com/microsoft/AL-Go/blob/main/Scenarios/settings.md#basic-repository-settings).
+AL-Go projects can now be built in different modes, by specifying the _buildModes_ setting in AL-Go-Settings.json. Read more about build modes in the [Basic Repository settings](https://aka.ms/algosettings#basic-repository-settings).
 
 ### LocalDevEnv / CloudDevEnv
 
@@ -1362,24 +1362,24 @@ Setting the repo setting "runs-on" to "Ubuntu-latest", followed by running Updat
 
 ### Issues
 
-- Issue #280 Overflow error when test result summary was too big
-- Issue #282, 292 AL-Go for GitHub causes GitHub to issue warnings
-- Issue #273 Potential security issue in Pull Request Handler in Open Source repositories
-- Issue #303 PullRequestHandler fails on added files
-- Issue #299 Multi-project repositories build all projects on Pull Requests
-- Issue #291 Issues with new Pull Request Handler
-- Issue #287 AL-Go pipeline fails in ReadSettings step
+- Issue [#280](https://github.com/microsoft/AL-Go/issues/280) Overflow error when test result summary was too big
+- Issues [#282](https://github.com/microsoft/AL-Go/issues/282), [#292](https://github.com/microsoft/AL-Go/issues/292) AL-Go for GitHub causes GitHub to issue warnings
+- Issue [#273](https://github.com/microsoft/AL-Go/issues/273) Potential security issue in Pull Request Handler in Open Source repositories
+- Issue [#303](https://github.com/microsoft/AL-Go/issues/303) PullRequestHandler fails on added files
+- Issue [#299](https://github.com/microsoft/AL-Go/issues/299) Multi-project repositories build all projects on Pull Requests
+- Issue [#291](https://github.com/microsoft/AL-Go/issues/291) Issues with new Pull Request Handler
+- Issue [#287](https://github.com/microsoft/AL-Go/issues/287) AL-Go pipeline fails in ReadSettings step
 
 ### Changes
 
-- VersioningStrategy 1 is no longer supported. GITHUB_ID has changed behavior (Issue #277)
+- VersioningStrategy 1 is no longer supported. GITHUB_ID has changed behavior (Issue [#277](https://github.com/microsoft/AL-Go/issues/277))
 
 ## v2.1
 
 ### Issues
 
-- Issue #233 AL-Go for GitHub causes GitHub to issue warnings
-- Issue #244 Give error if AZURE_CREDENTIALS contains line breaks
+- Issue [#233](https://github.com/microsoft/AL-Go/issues/233) AL-Go for GitHub causes GitHub to issue warnings
+- Issue [#244](https://github.com/microsoft/AL-Go/issues/244) Give error if AZURE_CREDENTIALS contains line breaks
 
 ### Changes
 
@@ -1395,15 +1395,15 @@ Setting the repo setting "runs-on" to "Ubuntu-latest", followed by running Updat
 
 ### Issues
 
-- Issue #143 Commit Message for **Increment Version Number** workflow
-- Issue #160 Create local DevEnv with appDependencyProbingPaths
-- Issue #156 Versioningstrategy 2 doesn't use 24h format
-- Issue #155 Initial Add existing app fails with "Cannot find path"
-- Issue #152 Error when loading dependencies from releases
-- Issue #168 Regression in preview fixed
-- Issue #189 Warnings: Resource not accessible by integration
-- Issue #190 PublishToEnvironment is not working with AL-Go-PTE@preview
-- Issue #186 AL-GO build fails for multi-project repository when there's nothing to build
+- Issue [#143](https://github.com/microsoft/AL-Go/issues/143) Commit Message for **Increment Version Number** workflow
+- Issue [#160](https://github.com/microsoft/AL-Go/issues/160) Create local DevEnv with appDependencyProbingPaths
+- Issue [#156](https://github.com/microsoft/AL-Go/issues/156) Versioningstrategy 2 doesn't use 24h format
+- Issue [#155](https://github.com/microsoft/AL-Go/issues/155) Initial Add existing app fails with "Cannot find path"
+- Issue [#152](https://github.com/microsoft/AL-Go/issues/152) Error when loading dependencies from releases
+- Issue [#168](https://github.com/microsoft/AL-Go/issues/168) Regression in preview fixed
+- Issue [#189](https://github.com/microsoft/AL-Go/issues/189) Warnings: Resource not accessible by integration
+- Issue [#190](https://github.com/microsoft/AL-Go/issues/190) PublishToEnvironment is not working with AL-Go-PTE@preview
+- Issue [#186](https://github.com/microsoft/AL-Go/issues/186) AL-GO build fails for multi-project repository when there's nothing to build
 - When you have GitHub pages enabled, AL-Go for GitHub would try to publish to github_pages environment
 - Special characters wasn't supported in parameters to GitHub actions (Create New App etc.)
 
@@ -1463,8 +1463,8 @@ Setting the repo setting "runs-on" to "Ubuntu-latest", followed by running Updat
 
 ### Issues
 
-- Issue #100 - Add more resilience to localDevEnv.ps1 and cloudDevEnv.ps1
-- Issue #131 - Special characters are not allowed in secrets
+- Issue [#100](https://github.com/microsoft/AL-Go/issues/100) - Add more resilience to localDevEnv.ps1 and cloudDevEnv.ps1
+- Issue [#131](https://github.com/microsoft/AL-Go/issues/131) - Special characters are not allowed in secrets
 
 ### All workflows
 
@@ -1556,7 +1556,7 @@ Setting the repo setting "runs-on" to "Ubuntu-latest", followed by running Updat
 
 ### Issues
 
-- Issue #90 - Environments did not work. Secrets for environments specified in settings can now be **\<environmentname>\_AUTHCONTEXT**
+- Issue [#90](https://github.com/microsoft/AL-Go/issues/90) - Environments did not work. Secrets for environments specified in settings can now be **\<environmentname>\_AUTHCONTEXT**
 
 ### CI/CD Workflow
 
@@ -1566,7 +1566,7 @@ Setting the repo setting "runs-on" to "Ubuntu-latest", followed by running Updat
 
 ### Issues
 
-- Issue #90 - Environments did not work. Environments (even if only defined in the settings file) did not work for private repositories if you didn't have a premium subscription.
+- Issue [#90](https://github.com/microsoft/AL-Go/issues/90) - Environments did not work. Environments (even if only defined in the settings file) did not work for private repositories if you didn't have a premium subscription.
 
 ### Local scripts
 
