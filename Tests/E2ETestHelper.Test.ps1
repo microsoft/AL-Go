@@ -232,7 +232,10 @@ Describe 'Reference documentation Pages setup' {
         $script:originalExitCode = $global:LASTEXITCODE
         Mock gh {
             $global:LASTEXITCODE = 0
-            if ($args.Count -eq 2) { '{"private":true}' }
+            if ($args.Count -eq 2) {
+                if ($args[1] -like '*/pages') { '{"public":false}' }
+                else { '{"private":true}' }
+            }
         }
     }
 
@@ -240,33 +243,123 @@ Describe 'Reference documentation Pages setup' {
         $global:LASTEXITCODE = $script:originalExitCode
     }
 
-    It 'makes only the Pages site public and verifies the repository stays private' {
+    It 'creates Pages without changing visibility and verifies both site and repository stay private' {
         & $pagesSetup
 
         Should -Invoke gh -Times 3 -Exactly
-        Should -Invoke gh -Times 1 -Exactly -ParameterFilter {
-            $args[2] -eq 'PUT' -and $args[3] -eq "/repos/$repository/pages" -and
-            $args[4] -eq '-F' -and $args[5] -eq 'public=true'
-        }
+        Should -Invoke gh -Times 0 -Exactly -ParameterFilter { $args.Count -gt 2 -and $args[2] -eq 'PUT' }
         Should -Invoke gh -Times 1 -Exactly -ParameterFilter {
             $args.Count -eq 2 -and $args[1] -eq "/repos/$repository"
         }
     }
 
-    It 'fails explicitly when Pages permissions or policy reject public access' {
-        Mock gh { $global:LASTEXITCODE = 1 } -ParameterFilter { $args[2] -eq 'PUT' }
+    It 'fails explicitly when Pages cannot be enabled' {
+        Mock gh { $global:LASTEXITCODE = 1 } -ParameterFilter { $args.Count -gt 2 -and $args[2] -eq 'POST' }
 
-        { & $pagesSetup } | Should -Throw '*Check Pages permissions and organization policy*'
-        Should -Invoke gh -Times 2 -Exactly
+        { & $pagesSetup } | Should -Throw '*Failed to enable GitHub Pages*'
+        Should -Invoke gh -Times 1 -Exactly
     }
 
     It 'fails setup if the repository is not private' {
         Mock gh {
             $global:LASTEXITCODE = 0
             '{"private":false}'
-        } -ParameterFilter { $args.Count -eq 2 }
+        } -ParameterFilter { $args.Count -eq 2 -and $args[1] -eq "/repos/$repository" }
 
         { & $pagesSetup } | Should -Throw '*the source repository must remain private*'
+    }
+
+    It 'fails setup if the Pages site is public' {
+        Mock gh {
+            $global:LASTEXITCODE = 0
+            '{"public":true}'
+        } -ParameterFilter { $args.Count -eq 2 -and $args[1] -like '*/pages' }
+
+        { & $pagesSetup } | Should -Throw '*the Pages site must remain private*'
+    }
+}
+
+Describe 'Reference documentation deployment artifacts' {
+    BeforeAll {
+        $scenario = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\e2eTests\scenarios\ReferenceDocumentation\runtest.ps1') -Raw -Encoding UTF8
+        $start = $scenario.IndexOf('$testDocumentation = {')
+        $end = $scenario.IndexOf('$appName =', $start)
+        Invoke-Expression $scenario.Substring($start, $end - $start)
+    }
+
+    BeforeEach {
+        $repository = 'fixture-org/documentation'
+        $testDirectory = Join-Path $TestDrive ([Guid]::NewGuid().ToString())
+        $site = Join-Path $testDirectory 'site'
+        $artifactFolder = Join-Path $testDirectory 'artifacts\github-pages'
+        New-Item -Path $site, $artifactFolder -ItemType Directory -Force | Out-Null
+        Set-Location $testDirectory
+        $script:originalExitCode = $global:LASTEXITCODE
+        Mock invoke-gh {
+            '{"conclusion":"success","jobs":[{"name":"Deploy Reference Documentation","steps":[{"name":"Deploy to GitHub Pages","conclusion":"success"}]}]}'
+        }
+        Mock Test-ArtifactsFromRun {}
+    }
+
+    AfterEach {
+        $global:LASTEXITCODE = $script:originalExitCode
+    }
+
+    It 'checks the generated root HTML for <header> from the exact deployment run' -TestCases @(
+        @{ header = 'Documentation for fixture-org/documentation' }
+        @{ header = 'Documentazione per fixture-org/documentation' }
+    ) {
+        Param($header)
+        "<html><body>$header</body></html>" | Set-Content -Path (Join-Path $site 'index.html') -Encoding UTF8
+        tar -cf (Join-Path $artifactFolder 'artifact.tar') -C $site .
+        $LASTEXITCODE | Should -Be 0
+
+        & $testDocumentation -runid '42' -header $header
+
+        Should -Invoke invoke-gh -Times 1 -Exactly -ParameterFilter {
+            $command -eq 'run' -and $remaining[0] -eq 'view' -and $remaining[1] -eq '42' -and $remaining[3] -eq $repository
+        }
+        Should -Invoke Test-ArtifactsFromRun -Times 1 -Exactly -ParameterFilter {
+            $runid -eq '42' -and $folder -eq 'artifacts' -and $expectedArtifacts['github-pages'] -eq 1
+        }
+    }
+
+    It 'rejects a <conclusion> Pages step even when the workflow succeeds' -TestCases @(
+        @{ conclusion = 'skipped' }
+        @{ conclusion = 'failure' }
+        @{ conclusion = 'cancelled' }
+    ) {
+        Param($conclusion)
+        Mock invoke-gh {
+            @{ conclusion = 'success'; jobs = @(@{ name = 'Deploy Reference Documentation'; steps = @(@{ name = 'Deploy to GitHub Pages'; conclusion = $conclusion }) }) } |
+                ConvertTo-Json -Depth 10
+        }
+
+        { & $testDocumentation -runid '42' -header 'expected' } | Should -Throw '*Pages deployment must succeed*'
+        Should -Invoke Test-ArtifactsFromRun -Times 0 -Exactly
+    }
+
+    It 'does not accept a header found only in source markdown or another HTML page' {
+        '<html>old header</html>' | Set-Content -Path (Join-Path $site 'index.html') -Encoding UTF8
+        'expected new header' | Set-Content -Path (Join-Path $site 'index.md') -Encoding UTF8
+        '<html>expected new header</html>' | Set-Content -Path (Join-Path $site 'other.html') -Encoding UTF8
+        tar -cf (Join-Path $artifactFolder 'artifact.tar') -C $site .
+        $LASTEXITCODE | Should -Be 0
+
+        { & $testDocumentation -runid '42' -header 'expected new header' } | Should -Throw
+    }
+
+    It 'rejects a missing Pages deployment step' {
+        Mock invoke-gh { '{"conclusion":"success","jobs":[]}' }
+
+        { & $testDocumentation -runid '42' -header 'expected' } | Should -Throw '*must include a Pages deployment*'
+        Should -Invoke Test-ArtifactsFromRun -Times 0 -Exactly
+    }
+
+    It 'reports an unreadable generated homepage rather than using stale HTML' {
+        Mock tar { $global:LASTEXITCODE = 1 }
+
+        { & $testDocumentation -runid '42' -header 'expected' } | Should -Throw '*Failed to read the generated homepage*'
     }
 }
 
