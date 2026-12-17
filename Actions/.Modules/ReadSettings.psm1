@@ -322,6 +322,7 @@ function GetDefaultSettings
         }
         "pullRequestTrigger"                            = "pull_request"
         "skipDraftPullRequests"                         = $false
+        "optionalPatternsForPrValidation"               = @()
         "adminCenterApi"                                = [ordered]@{
             "baseUrl"                                   = "https://api.businesscentral.dynamics.com"
             "applicationFamily"                         = "BusinessCentral"
