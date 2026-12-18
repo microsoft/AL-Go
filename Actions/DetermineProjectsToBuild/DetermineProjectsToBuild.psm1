@@ -556,19 +556,19 @@ function Get-UnmodifiedAppsFromBaselineWorkflowRun {
 
 <#
 .SYNOPSIS
-    Computes the existing project build plan against a supplied baseline.
+    Gets changed files, affected projects and build order from a baseline.
 .PARAMETER baseFolder
     Repository root containing the projects.
 .PARAMETER baselineWorkflowSHA
-    Selected baseline commit for the ordinary modified-files comparison.
+    Baseline commit SHA.
 .PARAMETER buildAllProjects
-    Whether event/settings or a missing baseline already require a full build.
+    Whether all projects must be built.
 .PARAMETER publishSkippedProjects
-    Includes skipped projects when their artifacts must be republished.
+    Include skipped projects for artifact republishing.
 .PARAMETER maxBuildDepth
-    Maximum supported dependency depth; zero leaves it unrestricted.
+    Maximum dependency depth; zero means unrestricted.
 .OUTPUTS
-    Plan containing full-build status, modified files, projects, dependencies and build order.
+    Build information containing changed files, projects, dependencies and build order.
 #>
 function Get-IncrementalBuildInfo {
     param(
@@ -613,15 +613,15 @@ function Get-IncrementalBuildInfo {
 
 <#
 .SYNOPSIS
-    Tests whether the event and initialization settings enable merge-queue baselines.
+    Checks whether merge-queue baseline reuse is enabled for this build.
 .PARAMETER ghEventName
-    GitHub event name; only actual pull_request events are eligible.
+    GitHub event name.
 .PARAMETER settings
-    Repository initialization settings containing incrementalBuilds controls.
+    Repository settings.
 .PARAMETER buildAllProjects
-    Existing event/settings full-build decision; a full build disables this feature.
+    Whether this build requires all projects.
 .OUTPUTS
-    Boolean eligibility without discovery, artifact lookup or other side effects.
+    True when this build can use a merge-queue baseline.
 #>
 function Test-UseMergeQueueBaseline {
     [OutputType([bool])]
@@ -633,25 +633,24 @@ function Test-UseMergeQueueBaseline {
 
     return (!$buildAllProjects -and $ghEventName -eq 'pull_request' -and
         $settings.incrementalBuilds.PSObject.Properties.Name -contains 'useMergeQueueBaseline' -and
-        $settings.incrementalBuilds.useMergeQueueBaseline -and $settings.incrementalBuilds.mode -eq 'modifiedApps')
+        $settings.incrementalBuilds.useMergeQueueBaseline -and $settings.incrementalBuilds.mode -in @('modifiedApps', 'modifiedProjects'))
 }
 
 <#
 .SYNOPSIS
-    Discovers and validates a merge-queue baseline together with its actual build plan.
+    Gets a merge-queue baseline with the required artifacts.
 .DESCRIPTION
     Called after Test-UseMergeQueueBaseline accepts the event/settings.
 .PARAMETER token
-    GitHub access token used for candidate and artifact lookup.
+    GitHub access token.
 .PARAMETER baseFolder
-    Repository root used for project planning.
+    Repository root.
 .PARAMETER settings
-    Initialization settings containing the repository-level incremental-build controls.
+    Repository settings.
 .PARAMETER maxBuildDepth
-    Maximum supported dependency depth; zero leaves it unrestricted.
+    Maximum dependency depth; zero means unrestricted.
 .OUTPUTS
-    A runId/sha hashtable, or nothing so the caller can select CI/CD.
-    Candidate planning is only for validation; the caller uses its normal planning flow.
+    Run ID and commit SHA, or nothing if no suitable baseline is available.
     Lookup and availability errors propagate.
 #>
 function Get-MergeQueueBaseline {
@@ -665,14 +664,15 @@ function Get-MergeQueueBaseline {
     $ghEvent = Get-Content $env:GITHUB_EVENT_PATH -Encoding UTF8 | ConvertFrom-Json | ConvertTo-HashTable -recurse
     $targetCommitSHA = if ($ghEvent['pull_request'] -and $ghEvent['pull_request']['base']) { $ghEvent['pull_request']['base']['sha'] }
     if ([string]::IsNullOrWhiteSpace($targetCommitSHA)) {
-        OutputNotice "PR event base SHA is missing; keeping CI/CD baseline."
+        OutputNotice "PR event base SHA is missing; falling back to CI/CD."
         return
     }
     $candidate = FindSuccessfulMergeQueueRun -token $token -headSHA $targetCommitSHA -retention $settings.incrementalBuilds.retentionDays
     if (!$candidate) { return }
+    $candidate = $candidate | ConvertTo-HashTable -recurse
     $incrementalBuildInfo = Get-IncrementalBuildInfo -baseFolder $baseFolder -baselineWorkflowSHA $candidate.head_sha -buildAllProjects $false -maxBuildDepth $maxBuildDepth
     if (!(Test-MergeQueueBaselineArtifacts -candidate $candidate -token $token -baseFolder $baseFolder -buildOrder $incrementalBuildInfo.buildOrder -projectDependencies $incrementalBuildInfo.projectDependencies)) {
-        OutputNotice "Merge-group artifacts do not cover the build plan; recomputing with the CI/CD baseline."
+        OutputNotice "Merge-group artifacts do not cover the build plan; falling back to CI/CD."
         return
     }
     return @{ runId = $candidate.id; sha = $candidate.head_sha }
@@ -680,17 +680,17 @@ function Get-MergeQueueBaseline {
 
 <#
 .SYNOPSIS
-    Checks queue artifact availability for the candidate's actual workflow build plan.
+    Checks that the baseline has the artifacts required by the selected projects and their dependencies.
 .PARAMETER candidate
-    Successful merge-group run returned by FindSuccessfulMergeQueueRun.
+    Candidate run returned by FindSuccessfulMergeQueueRun.
 .PARAMETER token
-    GitHub access token used to list artifacts.
+    GitHub access token.
 .PARAMETER baseFolder
-    Repository root used to resolve project settings and folders.
+    Repository root.
 .PARAMETER buildOrder
-    Planned build levels from Get-ProjectsToBuild, each containing buildDimensions.
+    Build levels containing the selected buildDimensions.
 .PARAMETER projectDependencies
-    Map of project paths to their direct and transitive dependency project paths.
+    Project-to-dependency map, including transitive dependencies.
 .OUTPUTS
     Boolean eligibility. Unexpected API/settings errors propagate.
 #>

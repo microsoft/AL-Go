@@ -119,19 +119,17 @@ Describe "FindSuccessfulMergeQueueRun" {
         . (Join-Path $PSScriptRoot '../Actions/AL-Go-Helper.ps1')
     }
 
-    It 'filters by event, exact SHA, workflow and repository and paginates without accepting ordinary PRs' {
+    It 'requests event, success, SHA and retention filters while retaining completion, workflow and repository checks' {
         $script:queuePage = 0
         Mock InvokeWebRequest -ModuleName Github-Helper {
             if (!$uri.Contains('?')) { return @{ Content = '{"workflow_id":7}' } }
             $script:queuePage++
             $run = @{ id = 42; event = 'merge_group'; status = 'completed'; conclusion = 'success'; head_sha = 'parent'; workflow_id = 7; repository = @{ full_name = 'test/repo' } }
             if ($script:queuePage -eq 1) {
-                $runs = @('pull_request', 'failure', 'wrong-sha', 'wrong-workflow', 'wrong-repository') | ForEach-Object {
+                $runs = @('incomplete', 'wrong-workflow', 'wrong-repository') | ForEach-Object {
                     $invalid = $run.Clone()
                     switch ($_) {
-                        'pull_request' { $invalid.event = $_ }
-                        'failure' { $invalid.conclusion = $_ }
-                        'wrong-sha' { $invalid.head_sha = $_ }
+                        'incomplete' { $invalid.status = 'in_progress' }
                         'wrong-workflow' { $invalid.workflow_id = 8 }
                         'wrong-repository' { $invalid.repository = @{ full_name = 'fork/repo' } }
                     }
@@ -142,7 +140,11 @@ Describe "FindSuccessfulMergeQueueRun" {
             @{ Content = @{ workflow_runs = @($runs) } | ConvertTo-Json -Depth 10 }
         }
         $run = FindSuccessfulMergeQueueRun -token 'dummy' -headSHA 'parent' -retention 7 -repository 'test/repo' -api_url 'https://api.github.com'
+        $run | Should -BeOfType ([PSCustomObject])
         $run.id | Should -Be 42
+        Should -Invoke InvokeWebRequest -ModuleName Github-Helper -Times 2 -Exactly -ParameterFilter {
+            $uri -like 'https://api.github.com/repos/test/repo/actions/workflows/7/runs?event=merge_group&status=success&head_sha=parent&created=%3E*&per_page=100&page=*'
+        }
         Should -Invoke InvokeWebRequest -ModuleName Github-Helper -Times 1 -Exactly -ParameterFilter {
             $uri -like '*/workflows/7/runs?event=merge_group&status=success&head_sha=parent&created=*&per_page=100&page=2'
         }

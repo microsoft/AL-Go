@@ -164,7 +164,7 @@ Describe "Workflow baseline selection outputs" {
         $env:GITHUB_OUTPUT = Join-Path $TestDrive "$([guid]::NewGuid()).out"
         $repoSettings = @{ incrementalBuilds = @{ onPull_Request = $true; onPush = $true; onSchedule = $true; onMerge_Group = $true; useMergeQueueBaseline = $true; mode = 'modifiedApps'; retentionDays = 7 }; fullBuildPatterns = @('shared/*') }
         $env:Settings = $repoSettings | ConvertTo-Json -Depth 5 -Compress
-        Mock FindSuccessfulMergeQueueRun -ModuleName DetermineProjectsToBuild { @{ id = 42; head_sha = 'queue-sha' } }
+        Mock FindSuccessfulMergeQueueRun -ModuleName DetermineProjectsToBuild { [PSCustomObject]@{ id = 42; head_sha = 'queue-sha' } }
         Mock FindLatestSuccessfulCICDRun { 123, 'cicd-sha' }
         Mock Get-ModifiedFiles -ModuleName DetermineProjectsToBuild { if ($baselineSHA -eq 'queue-sha') { @('P/app.al') } else { @('Q/app.al') } }
         Mock Get-ModifiedFiles { if ($baselineSHA -eq 'queue-sha') { @('P/app.al') } else { @('Q/app.al') } }
@@ -189,7 +189,12 @@ Describe "Workflow baseline selection outputs" {
         foreach ($name in $savedEnvironment.Keys) { [Environment]::SetEnvironmentVariable($name, $savedEnvironment[$name]) }
     }
 
-    It 'publishes the selected queue pair through the common planning flow and existing outputs' {
+    It 'publishes the selected queue pair through the common planning flow for <mode>' -TestCases @(
+        @{ mode = 'modifiedApps' }, @{ mode = 'modifiedProjects' }
+    ) {
+        param($mode)
+        $repoSettings.incrementalBuilds.mode = $mode
+        $env:Settings = $repoSettings | ConvertTo-Json -Depth 5 -Compress
         . $runAction
         $output = Get-Content $env:GITHUB_OUTPUT -Encoding UTF8
         $output | Should -Contain 'BaselineWorkflowRunId=42'
@@ -204,7 +209,12 @@ Describe "Workflow baseline selection outputs" {
         Should -Invoke Test-MergeQueueBaselineArtifacts -ModuleName DetermineProjectsToBuild -Times 1 -Exactly -ParameterFilter { $buildOrder[0].buildDimensions[0].project -eq 'P' -and $projectDependencies.P -contains 'Dependency' }
     }
 
-    It 'recomputes the entire diff/project plan on CI/CD fallback after a full queue plan is rejected' {
+    It 'recomputes the entire diff/project plan on CI/CD fallback for <mode>' -TestCases @(
+        @{ mode = 'modifiedApps' }, @{ mode = 'modifiedProjects' }
+    ) {
+        param($mode)
+        $repoSettings.incrementalBuilds.mode = $mode
+        $env:Settings = $repoSettings | ConvertTo-Json -Depth 5 -Compress
         Mock Get-ModifiedFiles -ModuleName DetermineProjectsToBuild { if ($baselineSHA -eq 'queue-sha') { @('shared/file.ps1') } else { @('Q/app.al') } }
         Mock Test-MergeQueueBaselineArtifacts -ModuleName DetermineProjectsToBuild { $false }
         . $runAction
@@ -266,7 +276,7 @@ Describe "Workflow baseline selection outputs" {
     }
 
     It 'does not try queue selection for <case>' -TestCases @(
-        @{ case = 'disabled' }, @{ case = 'omitted' }, @{ case = 'full-build' }, @{ case = 'modifiedProjects' },
+        @{ case = 'disabled' }, @{ case = 'omitted' }, @{ case = 'full-build' }, @{ case = 'unknown-mode' },
         @{ case = 'push' }, @{ case = 'schedule' }, @{ case = 'merge_group' }, @{ case = 'pull_request_target' }
     ) {
         param($case)
@@ -274,7 +284,7 @@ Describe "Workflow baseline selection outputs" {
             'disabled' { $repoSettings.incrementalBuilds.useMergeQueueBaseline = $false }
             'omitted' { $repoSettings.incrementalBuilds.Remove('useMergeQueueBaseline') }
             'full-build' { $repoSettings.incrementalBuilds.onPull_Request = $false }
-            'modifiedProjects' { $repoSettings.incrementalBuilds.mode = $case }
+            'unknown-mode' { $repoSettings.incrementalBuilds.mode = $case }
             default { $env:GITHUB_EVENT_NAME = $case }
         }
         $env:Settings = $repoSettings | ConvertTo-Json -Depth 5 -Compress
@@ -332,7 +342,12 @@ Describe "Workflow baseline selection outputs" {
         Should -Invoke Get-ProjectsToBuild -Times 1 -Exactly -ParameterFilter { $buildAllProjects -and $maxBuildDepth -eq 4 }
     }
 
-    It 'tests feature eligibility without reading the event or looking up candidates/artifacts' {
+    It 'tests feature eligibility without I/O for <mode>' -TestCases @(
+        @{ mode = 'modifiedApps' }, @{ mode = 'modifiedProjects' }
+    ) {
+        param($mode)
+        $repoSettings.incrementalBuilds.mode = $mode
+        $env:Settings = $repoSettings | ConvertTo-Json -Depth 5 -Compress
         Mock Get-Content -ModuleName DetermineProjectsToBuild { throw 'Predicate must not read files' }
         Mock FindSuccessfulMergeQueueRun -ModuleName DetermineProjectsToBuild { throw 'Predicate must not discover runs' }
         Mock Test-MergeQueueBaselineArtifacts -ModuleName DetermineProjectsToBuild { throw 'Predicate must not inspect artifacts' }

@@ -44,7 +44,7 @@ if(-not $buildAllProjects) {
     Write-Host "::endgroup::"
 
     if (-not ($baselineWorkflowSHA -and $baselineWorkflowRunId -ne '0')) {
-        OutputNotice -message "Unable to locate a successful CI/CD run for branch $targetBranch, newer than $($settings.incrementalBuilds.retentionDays) days, building all projects"
+        OutputNotice -message "Unable to locate a suitable baseline for branch $targetBranch, newer than $($settings.incrementalBuilds.retentionDays) days, building all projects"
         $buildAllProjects = $true
     }
     else {
