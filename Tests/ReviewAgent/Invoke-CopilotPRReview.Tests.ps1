@@ -2130,21 +2130,26 @@ Describe 'Deterministic leaf orchestration contract' {
         $manifest.processes[0].report_path | Should -Be 'leaf-results/01-security/_review-report.json'
     }
 
-    It 'records the repository and commit that supplied the review action' {
+    It 'records the <Length>-character engine commit independently of the PR head' -ForEach @(
+        @{ Length = 40; HeadLength = 64 }
+        @{ Length = 64; HeadLength = 40 }
+    ) {
         $script:ReviewPlanIds = @('al-security-review')
         $ReviewSource = 'pr'
+        $PrHeadSha = 'a' * $HeadLength
+        $engineCommit = 'Ab' * ($Length / 2)
         $originalEngineRepository = $env:COPILOT_REVIEW_ENGINE_REPOSITORY
         $originalEngineCommit = $env:COPILOT_REVIEW_ENGINE_COMMIT
         try {
             $env:COPILOT_REVIEW_ENGINE_REPOSITORY = 'contoso/AL-Go'
-            $env:COPILOT_REVIEW_ENGINE_COMMIT = '0123456789abcdef0123456789abcdef01234567'
+            $env:COPILOT_REVIEW_ENGINE_COMMIT = $engineCommit
 
             Save-ReviewRunManifest -Status completed
 
-            $manifest = Get-Content -LiteralPath (Join-Path $ReviewOutputDir '_run-manifest.json') -Raw |
+            $manifest = Get-Content -LiteralPath (Join-Path $ReviewOutputDir '_run-manifest.json') -Raw -Encoding UTF8 |
                 ConvertFrom-Json
             $manifest.engine.repository | Should -Be 'contoso/AL-Go'
-            $manifest.engine.commit | Should -Be '0123456789abcdef0123456789abcdef01234567'
+            $manifest.engine.commit | Should -BeExactly $engineCommit
         }
         finally {
             $env:COPILOT_REVIEW_ENGINE_REPOSITORY = $originalEngineRepository
@@ -2152,10 +2157,40 @@ Describe 'Deterministic leaf orchestration contract' {
         }
     }
 
+    It 'rejects a malformed explicit engine commit instead of falling back to the action ref' {
+        $originalCommit = $env:COPILOT_REVIEW_ENGINE_COMMIT
+        $originalRef = $env:COPILOT_REVIEW_ENGINE_REF
+        try {
+            $env:COPILOT_REVIEW_ENGINE_COMMIT = 'a' * 63
+            $env:COPILOT_REVIEW_ENGINE_REF = 'a' * 64
+
+            { Save-ReviewRunManifest -Status completed } |
+                Should -Throw '*COPILOT_REVIEW_ENGINE_COMMIT must be a full 40- or 64-character commit SHA*'
+        }
+        finally {
+            $env:COPILOT_REVIEW_ENGINE_COMMIT = $originalCommit
+            $env:COPILOT_REVIEW_ENGINE_REF = $originalRef
+        }
+    }
+
+    It 'rejects non-hex characters, intermediate lengths and trailing newlines in the manifest schema' {
+        Save-ReviewRunManifest -Status completed
+        $manifest = Get-Content -LiteralPath (Join-Path $ReviewOutputDir '_run-manifest.json') -Raw -Encoding UTF8 |
+            ConvertFrom-Json
+        $schemaPath = Join-Path $ReviewRoot 'schemas/review-run-diagnostics.schema.json'
+        foreach ($invalidCommit in @('a' * 41; ('a' * 63) + 'g'; ('a' * 64) + "`n")) {
+            $manifest.engine.commit = $invalidCommit
+            [bool]($manifest | ConvertTo-Json -Depth 40 | Test-Json -SchemaFile $schemaPath -ErrorAction SilentlyContinue) |
+                Should -BeFalse
+        }
+    }
+
     It 'records action reference <Ref> without mistaking a mutable ref for a commit' -ForEach @(
         @{ Ref = 'main'; Commit = $null }
         @{ Ref = 'v10.0'; Commit = $null }
+        @{ Ref = 'a' * 63; Commit = $null }
         @{ Ref = '0123456789abcdef0123456789abcdef01234567'; Commit = '0123456789abcdef0123456789abcdef01234567' }
+        @{ Ref = 'aB' * 32; Commit = 'aB' * 32 }
     ) {
         $script:ReviewPlanIds = @('al-security-review')
         $ReviewSource = 'pr'
@@ -2254,8 +2289,8 @@ Describe 'PR head SHA binding' {
         }
     }
 
-    It 'accepts the fetched PR head only when it matches the validated event SHA' {
-        $expected = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+    It 'accepts a matching <_>-character fetched PR head regardless of case' -ForEach @(40, 64) {
+        $expected = 'a' * $_
         Mock Invoke-GitCommand { @($expected.ToUpperInvariant()) } -ParameterFilter {
             $Arguments -join ' ' -eq '-C C:\trusted-workspace rev-parse --verify refs/remotes/origin/pr/42^{commit}'
         }
@@ -2269,9 +2304,9 @@ Describe 'PR head SHA binding' {
         Should -Invoke Invoke-GitCommand -Times 1 -Exactly
     }
 
-    It 'fails closed when the pull request head changed after intake' {
-        $expected = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
-        $fetched = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
+    It 'fails closed when the <_>-character pull request head changed after intake' -ForEach @(40, 64) {
+        $expected = 'a' * $_
+        $fetched = 'b' * $_
         Mock Invoke-GitCommand { @($fetched) }
 
         {
@@ -2504,13 +2539,19 @@ Describe 'Local review authentication' {
         { Assert-Config } | Should -Throw '*GH_TOKEN is required*'
     }
 
-    It 'requires a full commit SHA for PR reviews' {
+    It 'requires a full hexadecimal commit SHA for PR reviews: <_>' -ForEach @(
+        'abc123'
+        'a' * 41
+        'a' * 63
+        ('a' * 63) + 'g'
+        ('a' * 64) + "`n"
+    ) {
         $ReviewSource = 'pr'
         $CopilotToken = 'generate-token'
         $PrNumber = 1
-        $PrHeadSha = 'abc123'
+        $PrHeadSha = $_
 
-        { Assert-Config } | Should -Throw "*PR_HEAD_SHA must be a full 40-character commit SHA*"
+        { Assert-Config } | Should -Throw '*PR_HEAD_SHA must be a full 40- or 64-character commit SHA*'
     }
 
     It 'rejects a model working directory inside the repository under review' {
@@ -2519,12 +2560,12 @@ Describe 'Local review authentication' {
         { Assert-Config } | Should -Throw '*must be disjoint*'
     }
 
-    It 'allows post validation with generated provenance and no BCQuality checkout' {
+    It 'allows post validation with a <_>-character PR head and no BCQuality checkout' -ForEach @(40, 64) {
         $ReviewPhase = 'post'
         $ReviewSource = 'pr'
         $GithubToken = 'post-token'
         $PrNumber = 1
-        $PrHeadSha = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+        $PrHeadSha = 'a' * $_
         $BCQualityRoot = $null
         $BCQualityVersion = Resolve-BCQualityVersion -Version '1.7'
 
