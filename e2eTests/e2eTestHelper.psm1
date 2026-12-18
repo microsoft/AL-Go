@@ -648,7 +648,47 @@ function CommitAndPush {
             Write-Host "Run not started, waiting..."
         }
         WaitWorkflow -repository $repository -runid $run.id
+        WaitForRunInCompletedRunsList -repository $repository -run $run
         $run
+    }
+}
+
+<#
+.SYNOPSIS
+    Waits until a completed workflow run is visible in the list of completed workflow runs for its branch.
+.DESCRIPTION
+    The list endpoint used by AL-Go to find the baseline workflow run for incremental builds can lag behind the single run endpoint.
+    Pushing the next commit before the run is listed can cause the next CI/CD run to pick an older baseline.
+.PARAMETER repository
+    The repository (owner/repo) of the workflow run.
+.PARAMETER run
+    The workflow run object (as returned by the GitHub API).
+.PARAMETER timeoutSeconds
+    Maximum number of seconds to wait.
+#>
+function WaitForRunInCompletedRunsList {
+    Param(
+        [string] $repository,
+        $run,
+        [int] $timeoutSeconds = 300
+    )
+
+    $encodedBranch = [Uri]::EscapeDataString($run.head_branch)
+    $url = "https://api.github.com/repos/$repository/actions/runs?per_page=100&exclude_pull_requests=true&status=completed&branch=$encodedBranch"
+    $deadline = [DateTime]::UtcNow.AddSeconds($timeoutSeconds)
+    while ($true) {
+        $headers = GetHeaders -token $ENV:GH_TOKEN -repository $repository
+        $completedRunIds = @(((InvokeWebRequest -Method Get -Headers $headers -Uri $url).Content | ConvertFrom-Json).workflow_runs | Select-Object -ExpandProperty id)
+        if ($completedRunIds -contains $run.id) {
+            Write-Host "Run $($run.id) is listed as completed"
+            return
+        }
+        if ([DateTime]::UtcNow -gt $deadline) {
+            Write-Host "::warning::Run $($run.id) is not listed as completed after $timeoutSeconds seconds"
+            return
+        }
+        Write-Host "Run $($run.id) is not yet listed as completed, waiting..."
+        Start-Sleep -Seconds 10
     }
 }
 
