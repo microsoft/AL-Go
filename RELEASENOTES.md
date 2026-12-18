@@ -1,6 +1,6 @@
-### Project-level fullBuildPatterns select the project in incremental builds
+### New setting: projectBuildPatterns
 
-When `fullBuildPatterns` is set in a project's `.AL-Go/settings.json`, a change that matches one of those patterns now also selects that project for an incremental build. Previously, a project was selected only when the change was inside one of its app, test or `.AL-Go` folders. Once the project is selected, all of its apps are rebuilt, as before. Other projects are only built when they depend on it. To force a build of every project, set `fullBuildPatterns` in the repository settings instead. See [fullBuildPatterns](https://aka.ms/ALGoSettings#fullbuildpatterns).
+Use the new project setting `projectBuildPatterns` to list files and folders that a project depends on, beyond its app, test and `.AL-Go` folders. In incremental builds, a change matching one of these patterns selects the project for building, together with the projects that depend on it. Existing `fullBuildPatterns` behavior is unchanged. See [projectBuildPatterns](https://aka.ms/ALGoSettings#projectbuildpatterns).
 
 ### AL-Go settings schema
 
