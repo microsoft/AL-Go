@@ -1,6 +1,6 @@
 ### New setting: projectBuildPatterns
 
-Use the new project setting `projectBuildPatterns` to list files and folders that a project depends on, beyond its app, test and `.AL-Go` folders. In incremental builds, a change matching one of these patterns selects the project for building, together with the projects that depend on it. Existing `fullBuildPatterns` behavior is unchanged. See [projectBuildPatterns](https://aka.ms/ALGoSettings#projectbuildpatterns).
+New project setting `projectBuildPatterns`: in incremental builds, changes matching these patterns select the project. See [projectBuildPatterns](https://aka.ms/ALGoSettings#projectbuildpatterns).
 
 ### AL-Go settings schema
 
