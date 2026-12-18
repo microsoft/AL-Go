@@ -1458,7 +1458,10 @@ Describe "Get-UnmodifiedAppsFromBaselineWorkflowRun" {
     }
 }
 
-Describe "Get-ModifiedFiles" {
+Describe "Get-ModifiedFiles (<ObjectFormat>)" -ForEach @(
+    @{ ObjectFormat = 'sha1' }
+    @{ ObjectFormat = 'sha256' }
+) {
     BeforeAll {
         . (Join-Path -Path $PSScriptRoot -ChildPath "../Actions/AL-Go-Helper.ps1" -Resolve)
         Import-Module (Join-Path $PSScriptRoot "../Actions/DetermineProjectsToBuild/DetermineProjectsToBuild.psm1" -Resolve) -DisableNameChecking -Force
@@ -1472,7 +1475,7 @@ Describe "Get-ModifiedFiles" {
         try {
             Set-Content -Path $env:GITHUB_EVENT_PATH -Value (@{ ref = 'refs/heads/main' } | ConvertTo-Json -Compress) -Encoding UTF8
 
-            git init --quiet | Out-Null
+            git init --quiet "--object-format=$ObjectFormat" | Out-Null
             git config user.email 'test@example.com' | Out-Null
             git config user.name 'Test User' | Out-Null
             git add -A | Out-Null

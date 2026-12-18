@@ -86,6 +86,20 @@ param([string] $BCQualityRoot, [string] $IndexPath)
         Test-Path (Join-Path $scriptRoot 'Get-BCQualityConfig.ps1') | Should -BeFalse
     }
 
+    It 'Rejects raw <_>-character commit IDs as marketplace references' -ForEach @(40, 64) {
+        $marketplaceRef = 'a' * $_
+        { & $script:setupScriptPath -marketplaceRef $marketplaceRef } |
+            Should -Throw '*marketplace refs support branches and tags, not raw commit SHAs*'
+    }
+
+    It 'Retains the explicit marketplace reference <_>' -ForEach @('v1.11', 'release/preview') {
+        & $script:setupScriptPath -marketplaceRef $_
+
+        $report = Get-Content -LiteralPath (Join-Path $pluginRoot '_filter-report.json') -Raw -Encoding UTF8 |
+            ConvertFrom-Json | ConvertTo-HashTable -recurse
+        $report.marketplaceRef | Should -BeExactly $_
+    }
+
     It 'Maps validated BCQuality settings into setup inputs' {
         $settingsJson = @{
             marketplaceRepo = 'https://github.com/contoso/BCQuality'
