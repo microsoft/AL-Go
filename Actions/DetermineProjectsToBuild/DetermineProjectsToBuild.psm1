@@ -661,10 +661,18 @@ function Get-MergeQueueBaseline {
         [int] $maxBuildDepth = 0
     )
 
-    $ghEvent = Get-Content $env:GITHUB_EVENT_PATH -Encoding UTF8 | ConvertFrom-Json | ConvertTo-HashTable -recurse
-    $targetCommitSHA = if ($ghEvent['pull_request'] -and $ghEvent['pull_request']['base']) { $ghEvent['pull_request']['base']['sha'] }
+    if ([string]::IsNullOrWhiteSpace($env:GITHUB_SHA)) {
+        OutputNotice "PR merge SHA is missing; falling back to CI/CD."
+        return
+    }
+    # Event base.sha can lag the tested merge; see https://github.com/github/rest-api-description/issues/5978.
+    $headers = GetHeaders -token $token
+    $commit = (Invoke-CommandWithRetry -ScriptBlock {
+        InvokeWebRequest -Headers $headers -Uri "$env:GITHUB_API_URL/repos/$env:GITHUB_REPOSITORY/commits/$env:GITHUB_SHA"
+    }).Content | ConvertFrom-Json | ConvertTo-HashTable -recurse
+    $targetCommitSHA = if ($commit['parents']) { $commit['parents'][0]['sha'] }
     if ([string]::IsNullOrWhiteSpace($targetCommitSHA)) {
-        OutputNotice "PR event base SHA is missing; falling back to CI/CD."
+        OutputNotice "PR merge first parent SHA is missing; falling back to CI/CD."
         return
     }
     $candidate = FindSuccessfulMergeQueueRun -token $token -headSHA $targetCommitSHA -retention $settings.incrementalBuilds.retentionDays

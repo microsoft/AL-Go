@@ -1129,7 +1129,7 @@ function FindSuccessfulMergeQueueRun {
         }
         $page++
     }
-    Write-Host "No successful merge-group run found on exact PR event base $headSHA; falling back to CI/CD."
+    Write-Host "No successful merge-group run found on PR merge first parent $headSHA; falling back to CI/CD."
 }
 
 <#

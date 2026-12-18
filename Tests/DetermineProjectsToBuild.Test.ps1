@@ -145,7 +145,7 @@ Describe "Workflow baseline selection outputs" {
     }
     BeforeEach {
         $savedEnvironment = @{}
-        foreach ($name in @('Settings', 'GITHUB_EVENT_NAME', 'GITHUB_EVENT_PATH', 'GITHUB_REF_NAME', 'GITHUB_BASE_REF', 'GITHUB_REPOSITORY', 'GITHUB_SERVER_URL', 'GITHUB_OUTPUT')) {
+        foreach ($name in @('Settings', 'GITHUB_EVENT_NAME', 'GITHUB_EVENT_PATH', 'GITHUB_REF_NAME', 'GITHUB_BASE_REF', 'GITHUB_REPOSITORY', 'GITHUB_SERVER_URL', 'GITHUB_OUTPUT', 'GITHUB_SHA', 'GITHUB_API_URL')) {
             $savedEnvironment[$name] = [Environment]::GetEnvironmentVariable($name)
         }
         [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseDeclaredVarsMoreThanAssignments', 'baseFolder', Justification = 'Consumed by the actual action body.')]
@@ -156,7 +156,9 @@ Describe "Workflow baseline selection outputs" {
         $token = 'dummy'
         $env:GITHUB_EVENT_NAME = 'pull_request'
         $env:GITHUB_EVENT_PATH = Join-Path $TestDrive 'event.json'
-        '{"pull_request":{"base":{"sha":"queue-sha"},"head":{"sha":"pr-head"}}}' | Set-Content $env:GITHUB_EVENT_PATH -Encoding UTF8
+        '{"pull_request":{"base":{"sha":"stale-event-base"},"head":{"sha":"pr-head"}}}' | Set-Content $env:GITHUB_EVENT_PATH -Encoding UTF8
+        $env:GITHUB_SHA = 'tested-merge'
+        $env:GITHUB_API_URL = 'https://api.github.com'
         $env:GITHUB_REF_NAME = '2/merge'
         $env:GITHUB_BASE_REF = 'main'
         $env:GITHUB_REPOSITORY = 'test/repo'
@@ -164,6 +166,9 @@ Describe "Workflow baseline selection outputs" {
         $env:GITHUB_OUTPUT = Join-Path $TestDrive "$([guid]::NewGuid()).out"
         $repoSettings = @{ incrementalBuilds = @{ onPull_Request = $true; onPush = $true; onSchedule = $true; onMerge_Group = $true; useMergeQueueBaseline = $true; mode = 'modifiedApps'; retentionDays = 7 }; fullBuildPatterns = @('shared/*') }
         $env:Settings = $repoSettings | ConvertTo-Json -Depth 5 -Compress
+        Mock InvokeWebRequest -ModuleName DetermineProjectsToBuild {
+            @{ Content = '{"parents":[{"sha":"queue-sha"},{"sha":"pr-head"}]}' }
+        }
         Mock FindSuccessfulMergeQueueRun -ModuleName DetermineProjectsToBuild { [PSCustomObject]@{ id = 42; head_sha = 'queue-sha' } }
         Mock FindLatestSuccessfulCICDRun { 123, 'cicd-sha' }
         Mock Get-ModifiedFiles -ModuleName DetermineProjectsToBuild { if ($baselineSHA -eq 'queue-sha') { @('P/app.al') } else { @('Q/app.al') } }
@@ -206,6 +211,7 @@ Describe "Workflow baseline selection outputs" {
         Should -Invoke Get-ModifiedFiles -ModuleName DetermineProjectsToBuild -Times 1 -Exactly -ParameterFilter { $baselineSHA -eq 'queue-sha' }
         Should -Invoke Get-ProjectsToBuild -ModuleName DetermineProjectsToBuild -Times 1 -Exactly
         Should -Invoke FindSuccessfulMergeQueueRun -ModuleName DetermineProjectsToBuild -Times 1 -Exactly -ParameterFilter { $headSHA -eq 'queue-sha' -and $retention -eq 7 }
+        Should -Invoke InvokeWebRequest -ModuleName DetermineProjectsToBuild -Times 1 -Exactly -ParameterFilter { $uri -eq 'https://api.github.com/repos/test/repo/commits/tested-merge' }
         Should -Invoke Test-MergeQueueBaselineArtifacts -ModuleName DetermineProjectsToBuild -Times 1 -Exactly -ParameterFilter { $buildOrder[0].buildDimensions[0].project -eq 'P' -and $projectDependencies.P -contains 'Dependency' }
     }
 
@@ -295,18 +301,33 @@ Describe "Workflow baseline selection outputs" {
         Should -Invoke Test-MergeQueueBaselineArtifacts -ModuleName DetermineProjectsToBuild -Times 0 -Exactly
     }
 
-    It 'falls back without an unfiltered query if the event base is missing' {
-        '{"pull_request":{}}' | Set-Content $env:GITHUB_EVENT_PATH -Encoding UTF8
+    It 'falls back without a commit lookup if the merge SHA is missing' {
+        $env:GITHUB_SHA = ''
+        . $runAction
+        $baselineWorkflowRunId | Should -Be 123
+        Should -Invoke InvokeWebRequest -ModuleName DetermineProjectsToBuild -Times 0 -Exactly
+        Should -Invoke FindSuccessfulMergeQueueRun -ModuleName DetermineProjectsToBuild -Times 0 -Exactly
+    }
+
+    It 'falls back without queue lookup if the first parent SHA is missing: <response>' -TestCases @(
+        @{ response = '{}' }, @{ response = '{"parents":[]}' }, @{ response = '{"parents":[{}]}' }
+    ) {
+        param($response)
+        Mock InvokeWebRequest -ModuleName DetermineProjectsToBuild { @{ Content = $response } }
         . $runAction
         $baselineWorkflowRunId | Should -Be 123
         Should -Invoke FindSuccessfulMergeQueueRun -ModuleName DetermineProjectsToBuild -Times 0 -Exactly
     }
 
     It 'propagates <stage> errors without publishing a successful fallback' -TestCases @(
-        @{ stage = 'lookup' }, @{ stage = 'availability' }
+        @{ stage = 'commit' }, @{ stage = 'lookup' }, @{ stage = 'availability' }
     ) {
         param($stage)
-        if ($stage -eq 'lookup') { Mock FindSuccessfulMergeQueueRun -ModuleName DetermineProjectsToBuild { throw 'Lookup failed' } }
+        if ($stage -eq 'commit') {
+            Mock Invoke-CommandWithRetry -ModuleName DetermineProjectsToBuild { & $ScriptBlock }
+            Mock InvokeWebRequest -ModuleName DetermineProjectsToBuild { throw 'Commit lookup failed' }
+        }
+        elseif ($stage -eq 'lookup') { Mock FindSuccessfulMergeQueueRun -ModuleName DetermineProjectsToBuild { throw 'Lookup failed' } }
         else { Mock Test-MergeQueueBaselineArtifacts -ModuleName DetermineProjectsToBuild { throw 'Availability failed' } }
         { . $runAction } | Should -Throw '*failed'
         Test-Path $env:GITHUB_OUTPUT | Should -BeFalse
