@@ -334,6 +334,7 @@ function GetDefaultSettings
             "NumberOfSqlStmtsError"                     = 10
         }
         "fullBuildPatterns"                             = @()
+        "projectBuildPatterns"                          = @()
         "excludeEnvironments"                           = @()
         "alDoc"                                         = [ordered]@{
             "continuousDeployment"                      = $false

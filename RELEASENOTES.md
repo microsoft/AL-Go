@@ -1,3 +1,7 @@
+### New setting: projectBuildPatterns
+
+New project setting `projectBuildPatterns`: in incremental builds, changes matching these patterns select the project. See [projectBuildPatterns](https://aka.ms/ALGoSettings#projectbuildpatterns).
+
 ### AL-Go settings schema
 
 The settings schema now recognizes `enableAppSourceCop`, `enablePerTenantExtensionCop`, `CICDPushBranches`, `CICDPullRequestBranches`, `BcContainerHelperVersion`, `trustedNuGetFeeds`, `ConditionalSettings`, `workflowSchedule`, and `workflowConcurrency`.
