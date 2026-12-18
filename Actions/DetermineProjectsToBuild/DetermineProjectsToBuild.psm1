@@ -554,4 +554,211 @@ function Get-UnmodifiedAppsFromBaselineWorkflowRun {
     Trace-Information -Message "Incremental builds (apps)" -AdditionalData $additionalDataForTelemetry
 }
 
+<#
+.SYNOPSIS
+    Gets changed files, affected projects and build order from a baseline.
+.PARAMETER baseFolder
+    Repository root containing the projects.
+.PARAMETER baselineWorkflowSHA
+    Baseline commit SHA.
+.PARAMETER buildAllProjects
+    Whether all projects must be built.
+.PARAMETER publishSkippedProjects
+    Include skipped projects for artifact republishing.
+.PARAMETER maxBuildDepth
+    Maximum dependency depth; zero means unrestricted.
+.OUTPUTS
+    Build information containing changed files, projects, dependencies and build order.
+#>
+function Get-IncrementalBuildInfo {
+    param(
+        [string] $baseFolder,
+        [string] $baselineWorkflowSHA,
+        [bool] $buildAllProjects,
+        [bool] $publishSkippedProjects = $false,
+        [int] $maxBuildDepth = 0
+    )
+
+    $modifiedFiles = @()
+    if (!$buildAllProjects) {
+        Write-Host "::group::Get Modified Files"
+        try {
+            $modifiedFiles = Get-ModifiedFiles -baselineSHA $baselineWorkflowSHA
+            OutputMessageAndArray -message "Modified files" -arrayOfStrings $modifiedFiles
+        }
+        catch {
+            OutputWarning -message "Failed to calculate modified files since $baselineWorkflowSHA, the Error was $($_.Exception.Message). Building all projects"
+            $buildAllProjects = $true
+        }
+        Write-Host "::endgroup::"
+    }
+    if (!$buildAllProjects) {
+        Write-Host "::group::Determine Incremental Build"
+        $buildAllProjects = Get-BuildAllProjects -modifiedFiles $modifiedFiles -baseFolder $baseFolder
+        Write-Host "::endgroup::"
+    }
+    Write-Host "::group::Get Projects To Build"
+    $allProjects, $modifiedProjects, $projectsToBuild, $projectDependencies, $buildOrder = Get-ProjectsToBuild -baseFolder $baseFolder -buildAllProjects ($buildAllProjects -or $publishSkippedProjects) -modifiedFiles $modifiedFiles -maxBuildDepth $maxBuildDepth
+    Write-Host "::endgroup::"
+    return @{
+        buildAllProjects = $buildAllProjects
+        modifiedFiles = $modifiedFiles
+        allProjects = $allProjects
+        modifiedProjects = $modifiedProjects
+        projectsToBuild = $projectsToBuild
+        projectDependencies = $projectDependencies
+        buildOrder = $buildOrder
+    }
+}
+
+<#
+.SYNOPSIS
+    Checks whether merge-queue baseline reuse is enabled for this build.
+.PARAMETER ghEventName
+    GitHub event name.
+.PARAMETER settings
+    Repository settings.
+.PARAMETER buildAllProjects
+    Whether this build requires all projects.
+.OUTPUTS
+    True when this build can use a merge-queue baseline.
+#>
+function Test-UseMergeQueueBaseline {
+    [OutputType([bool])]
+    param(
+        [string] $ghEventName,
+        [PSCustomObject] $settings,
+        [bool] $buildAllProjects
+    )
+
+    return (!$buildAllProjects -and $ghEventName -eq 'pull_request' -and
+        $settings.incrementalBuilds.PSObject.Properties.Name -contains 'useMergeQueueBaseline' -and
+        $settings.incrementalBuilds.useMergeQueueBaseline -and $settings.incrementalBuilds.mode -in @('modifiedApps', 'modifiedProjects'))
+}
+
+<#
+.SYNOPSIS
+    Gets a merge-queue baseline with the required artifacts.
+.DESCRIPTION
+    Called after Test-UseMergeQueueBaseline accepts the event/settings.
+.PARAMETER token
+    GitHub access token.
+.PARAMETER baseFolder
+    Repository root.
+.PARAMETER settings
+    Repository settings.
+.PARAMETER maxBuildDepth
+    Maximum dependency depth; zero means unrestricted.
+.OUTPUTS
+    Run ID and commit SHA, or nothing if no suitable baseline is available.
+    Lookup and availability errors propagate.
+#>
+function Get-MergeQueueBaseline {
+    param(
+        [string] $token,
+        [string] $baseFolder,
+        [PSCustomObject] $settings,
+        [int] $maxBuildDepth = 0
+    )
+
+    if ([string]::IsNullOrWhiteSpace($env:GITHUB_SHA)) {
+        OutputNotice "PR merge SHA is missing; falling back to CI/CD."
+        return
+    }
+    # Event base.sha can lag the tested merge; see https://github.com/github/rest-api-description/issues/5978.
+    $headers = GetHeaders -token $token
+    $commit = (Invoke-CommandWithRetry -ScriptBlock {
+        InvokeWebRequest -Headers $headers -Uri "$env:GITHUB_API_URL/repos/$env:GITHUB_REPOSITORY/commits/$env:GITHUB_SHA"
+    }).Content | ConvertFrom-Json | ConvertTo-HashTable -recurse
+    $targetCommitSHA = if ($commit['parents']) { $commit['parents'][0]['sha'] }
+    if ([string]::IsNullOrWhiteSpace($targetCommitSHA)) {
+        OutputNotice "PR merge first parent SHA is missing; falling back to CI/CD."
+        return
+    }
+    $candidate = FindSuccessfulMergeQueueRun -token $token -headSHA $targetCommitSHA -retention $settings.incrementalBuilds.retentionDays
+    if (!$candidate) { return }
+    $candidate = $candidate | ConvertTo-HashTable -recurse
+    $incrementalBuildInfo = Get-IncrementalBuildInfo -baseFolder $baseFolder -baselineWorkflowSHA $candidate.head_sha -buildAllProjects $false -maxBuildDepth $maxBuildDepth
+    if (!(Test-MergeQueueBaselineArtifacts -candidate $candidate -token $token -baseFolder $baseFolder -buildOrder $incrementalBuildInfo.buildOrder -projectDependencies $incrementalBuildInfo.projectDependencies)) {
+        OutputNotice "Merge-group artifacts do not cover the build plan; falling back to CI/CD."
+        return
+    }
+    return @{ runId = $candidate.id; sha = $candidate.head_sha }
+}
+
+<#
+.SYNOPSIS
+    Checks that the baseline has the artifacts required by the selected projects and their dependencies.
+.PARAMETER candidate
+    Candidate run returned by FindSuccessfulMergeQueueRun.
+.PARAMETER token
+    GitHub access token.
+.PARAMETER baseFolder
+    Repository root.
+.PARAMETER buildOrder
+    Build levels containing the selected buildDimensions.
+.PARAMETER projectDependencies
+    Project-to-dependency map, including transitive dependencies.
+.OUTPUTS
+    Boolean eligibility. Unexpected API/settings errors propagate.
+#>
+function Test-MergeQueueBaselineArtifacts {
+    [OutputType([bool])]
+    param(
+        [hashtable] $candidate,
+        [string] $token,
+        [string] $baseFolder,
+        [array] $buildOrder,
+        [hashtable] $projectDependencies
+    )
+
+    $requiredDimensions = @{}
+    foreach ($level in $buildOrder) {
+        foreach ($dimension in $level.buildDimensions) {
+            $project = $dimension.project
+            $buildMode = $dimension.buildMode
+            $requiredDimensions["$project|$buildMode"] = @{ project = $project; buildMode = $buildMode; buildOutput = $true }
+            if ($projectDependencies.ContainsKey($project)) {
+                foreach ($dependencyProject in $projectDependencies[$project]) {
+                    $dependencySettings = ReadSettings -baseFolder $baseFolder -project $dependencyProject
+                    $dependencyBuildMode = $buildMode
+                    if ($buildMode -ne 'Default' -and $dependencySettings.buildModes -notcontains $buildMode) {
+                        $dependencyBuildMode = 'Default'
+                    }
+                    $key = "$dependencyProject|$dependencyBuildMode"
+                    if (!$requiredDimensions.ContainsKey($key)) {
+                        $requiredDimensions[$key] = @{ project = $dependencyProject; buildMode = $dependencyBuildMode; buildOutput = $false }
+                    }
+                }
+            }
+        }
+    }
+
+    # Check each required project/mode once; unrelated repository projects are not candidates for reuse.
+    $artifactPages = @{}
+    foreach ($dimension in $requiredDimensions.Values) {
+        $project = $dimension.project
+        $buildMode = $dimension.buildMode
+        $projectSettings = ReadSettings -baseFolder $baseFolder -project $project -buildMode $buildMode
+        ResolveProjectFolders -baseFolder $baseFolder -project $project -projectSettings ([ref] $projectSettings)
+        $projectName = $project
+        if (!$projectName -or $projectName -eq '.') { $projectName = $env:GITHUB_REPOSITORY -replace '.+/' }
+        $prefix = ''
+        if ($buildMode -ne 'Default') { $prefix = $buildMode }
+        $masks = @()
+        if ($projectSettings.appFolders.Count -gt 0) { $masks += 'Apps' }
+        if (!$projectSettings.doNotBuildTests -and ($projectSettings.testFolders.Count -gt 0 -or $projectSettings.bcptTestFolders.Count -gt 0)) { $masks += 'TestApps' }
+        if ($dimension.buildOutput) { $masks += 'BuildOutput' }
+        if ($projectSettings.generateDependencyArtifact) { $masks += 'Dependencies' }
+        foreach ($mask in $masks) {
+            $artifacts = @(GetArtifactsFromWorkflowRun -workflowRun $candidate.id -token $token -api_url $env:GITHUB_API_URL -repository $env:GITHUB_REPOSITORY -mask "$prefix$mask" -projects $projectName -artifactPages $artifactPages)
+            if ($artifacts.Count -ne 1) {
+                OutputNotice "Merge-group run $($candidate.id) has no unique usable $prefix$mask artifact for $projectName."
+                return $false
+            }
+        }
+    }
+    return $true
+}
+
 Export-ModuleMember *-*

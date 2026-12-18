@@ -1083,7 +1083,60 @@ function FindLatestSuccessfulCICDRun {
 }
 
 <#
+.SYNOPSIS
+    Finds a successful merge-group run of the current workflow on an exact commit.
+.DESCRIPTION
+    Only completed, successful merge_group runs in this repository within the retention
+    window are eligible. Ordinary pull-request runs are never baseline candidates.
+.PARAMETER token
+    GitHub access token used to read workflow runs.
+.PARAMETER headSHA
+    Commit SHA to match.
+.PARAMETER retention
+    Maximum run age in days.
+.PARAMETER repository
+    Repository containing the current workflow run, in owner/name format. Defaults to GITHUB_REPOSITORY.
+.PARAMETER api_url
+    GitHub REST API base URL. Defaults to GITHUB_API_URL.
+#>
+function FindSuccessfulMergeQueueRun {
+    param(
+        [string] $token,
+        [string] $headSHA,
+        [int] $retention,
+        [string] $repository = $env:GITHUB_REPOSITORY,
+        [string] $api_url = $env:GITHUB_API_URL
+    )
+
+    $headers = GetHeaders -token $token -api_url $api_url -repository $repository
+    $currentRun = (Invoke-CommandWithRetry -ScriptBlock {
+        InvokeWebRequest -Headers $headers -Uri "$api_url/repos/$repository/actions/runs/$env:GITHUB_RUN_ID"
+    }).Content | ConvertFrom-Json
+    $created = [Uri]::EscapeDataString(">$([DateTime]::UtcNow.AddDays(-$retention).ToString('o'))")
+    $sha = [Uri]::EscapeDataString($headSHA)
+    $page = 1
+    while ($true) {
+        $uri = "$api_url/repos/$repository/actions/workflows/$($currentRun.workflow_id)/runs?event=merge_group&status=success&head_sha=$sha&created=$created&per_page=100&page=$page"
+        $runs = (Invoke-CommandWithRetry -ScriptBlock {
+            InvokeWebRequest -Headers $headers -Uri $uri
+        }).Content | ConvertFrom-Json
+        if (!$runs.workflow_runs) { break }
+        foreach ($run in $runs.workflow_runs) {
+            if ($run.status -eq 'completed' -and
+                $run.workflow_id -eq $currentRun.workflow_id -and $run.repository.full_name -eq $repository) {
+                return $run
+            }
+        }
+        $page++
+    }
+    Write-Host "No successful merge-group run found on PR merge first parent $headSHA; falling back to CI/CD."
+}
+
+<#
+    .SYNOPSIS
     Gets the non-expired artifacts from the specified CICD run.
+    .PARAMETER artifactPages
+    Optional cache of artifact pages, keyed by request URI. Reuse within one validation call.
 #>
 function GetArtifactsFromWorkflowRun {
     param (
@@ -1100,7 +1153,8 @@ function GetArtifactsFromWorkflowRun {
         [Parameter(Mandatory = $true)]
         [string] $projects,
         [Parameter(Mandatory = $false)]
-        [ref] $expiredArtifacts
+        [ref] $expiredArtifacts,
+        [hashtable] $artifactPages
     )
 
     Write-Host "Getting artifacts for workflow run $workflowRun, mask $mask, projects $projects and version $version"
@@ -1135,9 +1189,17 @@ function GetArtifactsFromWorkflowRun {
     # Get the artifacts from the the workflow run
     while($true) {
         $artifactsURI = "$api_url/repos/$repository/actions/runs/$workflowRun/artifacts?per_page=$per_page&page=$page"
-        $artifacts = (Invoke-CommandWithRetry -RetryCount 3 -FirstDelay 5 -ScriptBlock {
-            InvokeWebRequest -Headers $headers -Uri $artifactsURI
-        }).Content | ConvertFrom-Json
+        if ($null -ne $artifactPages -and $artifactPages.ContainsKey($artifactsURI)) {
+            $artifacts = $artifactPages[$artifactsURI]
+        }
+        else {
+            $artifacts = (Invoke-CommandWithRetry -RetryCount 3 -FirstDelay 5 -ScriptBlock {
+                InvokeWebRequest -Headers $headers -Uri $artifactsURI
+            }).Content | ConvertFrom-Json
+            if ($null -ne $artifactPages) {
+                $artifactPages[$artifactsURI] = $artifacts
+            }
+        }
 
         if($artifacts.artifacts.Count -eq 0) {
             Write-Host "No more artifacts found for workflow run $workflowRun"
