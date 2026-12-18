@@ -313,7 +313,8 @@ Describe "Workflow baseline selection outputs" {
         @{ response = '{}' }, @{ response = '{"parents":[]}' }, @{ response = '{"parents":[{}]}' }
     ) {
         param($response)
-        Mock InvokeWebRequest -ModuleName DetermineProjectsToBuild { @{ Content = $response } }
+        $script:commitResponse = $response
+        Mock InvokeWebRequest -ModuleName DetermineProjectsToBuild { @{ Content = $script:commitResponse } }
         . $runAction
         $baselineWorkflowRunId | Should -Be 123
         Should -Invoke FindSuccessfulMergeQueueRun -ModuleName DetermineProjectsToBuild -Times 0 -Exactly
