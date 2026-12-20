@@ -19,6 +19,85 @@ InModuleScope ReadSettings { # Allows testing of private functions
             $ENV:ALGoRepoSettings = $originalRepoSettings
         }
 
+        It 'Builds draft pull requests by default' {
+            . (Join-Path $PSScriptRoot '../Actions/AL-Go-Helper.ps1')
+            (GetDefaultSettings).skipDraftPullRequests | Should -BeFalse
+            $settingsSchema = $schema | ConvertFrom-Json | ConvertTo-HashTable -recurse
+            $settingsSchema.properties.skipDraftPullRequests.type | Should -Be 'boolean'
+            $settingsSchema.properties.skipDraftPullRequests.default | Should -BeFalse
+        }
+
+        It 'Aligns deployment target defaults with the settings schema' {
+            . (Join-Path $PSScriptRoot '../Actions/AL-Go-Helper.ps1')
+            $defaults = GetDefaultSettings
+            $settingsSchema = $schema | ConvertFrom-Json | ConvertTo-HashTable -recurse
+            $defaults.adminCenterApi.baseUrl | Should -Be 'https://api.businesscentral.dynamics.com'
+            $defaults.adminCenterApi.applicationFamily | Should -Be 'BusinessCentral'
+            $settingsSchema.properties.adminCenterApi.type | Should -Be 'object'
+            foreach ($name in @('baseUrl', 'applicationFamily')) {
+                $settingsSchema.properties.adminCenterApi.properties[$name].type | Should -Be 'string'
+                $settingsSchema.properties.adminCenterApi.properties[$name].default | Should -Be $defaults.adminCenterApi[$name]
+                $settingsSchema.properties.adminCenterApi.default[$name] | Should -Be $defaults.adminCenterApi[$name]
+            }
+            $defaults.adminCenterApi.operationTimeoutMinutes | Should -Be 30
+            $settingsSchema.properties.adminCenterApi.properties.operationTimeoutMinutes.type | Should -Be integer
+            $settingsSchema.properties.adminCenterApi.properties.operationTimeoutMinutes.default | Should -Be 30
+            $settingsSchema.properties.adminCenterApi.default.operationTimeoutMinutes | Should -Be 30
+        }
+
+        It 'Merges partial Admin targets across settings sources without losing defaults' {
+            . (Join-Path $PSScriptRoot '../Actions/AL-Go-Helper.ps1')
+            $settings = GetDefaultSettings
+            $first = '{"adminCenterApi":{"baseUrl":"https://admin.test"}}' | ConvertFrom-Json
+            $second = '{"adminCenterApi":{"applicationFamily":"CustomFamily"}}' | ConvertFrom-Json
+
+            MergeCustomObjectIntoOrderedDictionary -dst $settings -src $first
+            $settings.adminCenterApi.applicationFamily | Should -Be BusinessCentral
+            MergeCustomObjectIntoOrderedDictionary -dst $settings -src $second
+
+            $settings.adminCenterApi.baseUrl | Should -Be 'https://admin.test'
+            $settings.adminCenterApi.applicationFamily | Should -Be CustomFamily
+            $settings.adminCenterApi.operationTimeoutMinutes | Should -Be 30
+            MergeCustomObjectIntoOrderedDictionary -dst $settings -src ('{"adminCenterApi":{"operationTimeoutMinutes":-1}}' | ConvertFrom-Json)
+            $settings.adminCenterApi.operationTimeoutMinutes | Should -Be -1
+            MergeCustomObjectIntoOrderedDictionary -dst $settings -src ('{"adminCenterApi":{"operationTimeoutMinutes":0}}' | ConvertFrom-Json)
+            $settings.adminCenterApi.operationTimeoutMinutes | Should -Be 0
+            $settings.adminCenterApi.baseUrl | Should -Be 'https://admin.test'
+        }
+
+        It 'Rejects a non-object Admin target during settings merging' {
+            . (Join-Path $PSScriptRoot '../Actions/AL-Go-Helper.ps1')
+            $settings = GetDefaultSettings
+            $source = '{"adminCenterApi":"https://admin.test"}' | ConvertFrom-Json
+
+            { MergeCustomObjectIntoOrderedDictionary -dst $settings -src $source } |
+                Should -Throw '*property adminCenterApi should be of type OrderedDictionary, is String*'
+        }
+
+        It 'Validates grouped Admin target fields in the schema' -Skip:($PSVersionTable.PSVersion.Major -lt 7) {
+            foreach ($json in @(
+                '{"adminCenterApi":{}}',
+                '{"adminCenterApi":{"baseUrl":"https://admin.test"}}',
+                '{"adminCenterApi":{"applicationFamily":"CustomFamily"}}',
+                '{"adminCenterApi":{"operationTimeoutMinutes":0}}',
+                '{"adminCenterApi":{"operationTimeoutMinutes":-1}}',
+                '{"adminCenterApi":{"operationTimeoutMinutes":240}}'
+            )) {
+                Test-Json -Json $json -Schema $schema | Should -BeTrue
+            }
+            foreach ($json in @(
+                '{"adminCenterApi":"https://admin.test"}',
+                '{"adminCenterApi":{"baseUrl":29}}',
+                '{"adminCenterApi":{"baseUrl":"http://admin.test"}}',
+                '{"adminCenterApi":{"applicationFamily":""}}',
+                '{"adminCenterApi":{"applicationFamily":" "}}',
+                '{"adminCenterApi":{"operationTimeoutMinutes":1.5}}',
+                '{"adminCenterApi":{"operationTimeoutMinutes":"30"}}'
+            )) {
+                Test-Json -Json $json -Schema $schema -ErrorAction SilentlyContinue | Should -BeFalse
+            }
+        }
+
         It 'Reads settings from all settings locations' {
             Mock Write-Host { }
             Mock Out-Host { }
@@ -290,6 +369,41 @@ InModuleScope ReadSettings { # Allows testing of private functions
                 $property = $_
                 $schemaObj.properties.PSObject.Properties.Name | Should -Contain $property
             }
+        }
+
+        It 'Uses complex defaults for separate test execution' {
+            $defaultSettings = GetDefaultSettings
+
+            $defaultSettings.useSeparateTestAction | Should -BeOfType System.Collections.Specialized.OrderedDictionary
+            $defaultSettings.useSeparateTestAction.enabled | Should -BeFalse
+            $defaultSettings.useSeparateTestAction.testType | Should -Be ''
+            $defaultSettings.Contains('testType') | Should -BeFalse
+
+            $customSettings = [PSCustomObject]@{
+                useSeparateTestAction = [PSCustomObject]@{
+                    testType = 'Legacy'
+                }
+            }
+            MergeCustomObjectIntoOrderedDictionary -dst $defaultSettings -src $customSettings
+            $defaultSettings.useSeparateTestAction.enabled | Should -BeFalse
+            $defaultSettings.useSeparateTestAction.testType | Should -Be 'Legacy'
+        }
+
+        It 'Validates only the complex separate test setting shape' -Skip:($PSVersionTable.PSVersion.Major -lt 7) {
+            $schemaObject = $schema | ConvertFrom-Json
+            $schemaObject.properties.PSObject.Properties.Name | Should -Not -Contain 'testType'
+
+            $settings = GetDefaultSettings
+            $settings.useSeparateTestAction.enabled = $true
+            $settings.useSeparateTestAction.testType = 'IntegrationTest'
+            Test-Json -json (ConvertTo-Json $settings -Depth 99) -schema $schema | Should -BeTrue
+
+            $legacySettings = GetDefaultSettings
+            $legacySettings.useSeparateTestAction = $true
+            Test-Json -json (ConvertTo-Json $legacySettings -Depth 99) -schema $schema -ErrorAction SilentlyContinue | Should -BeFalse
+
+            $settings.useSeparateTestAction.Add('unexpected', $true)
+            Test-Json -json (ConvertTo-Json $settings -Depth 99) -schema $schema -ErrorAction SilentlyContinue | Should -BeFalse
         }
 
         It 'Disables Copilot code review by default' {

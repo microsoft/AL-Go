@@ -113,10 +113,10 @@ function Invoke-SigningTool() {
     # Sign files
     if ($PsCmdlet.ParameterSetName -eq "TrustedSigning") {
         Write-Host "Invoking signing tool using trusted signing"
-        . $signingToolExe code trusted-signing `
-            --trusted-signing-endpoint $SigningEndpoint `
-            --trusted-signing-account $SigningAccount `
-            --trusted-signing-certificate-profile $SigningCertificateProfile `
+        . $signingToolExe code artifact-signing `
+            --artifact-signing-endpoint $SigningEndpoint `
+            --artifact-signing-account $SigningAccount `
+            --artifact-signing-certificate-profile $SigningCertificateProfile `
             --description $Description `
             --description-url $DescriptionUrl `
             --file-digest $DigestAlgorithm `
@@ -157,6 +157,9 @@ function Invoke-SigningTool() {
                 $FilesToSign
         }
     }
+
+    $signingExitCode = $LASTEXITCODE
+    Write-Host "Signing tool exited with code $signingExitCode."
 }
 
 Export-ModuleMember -Function Invoke-SigningTool

@@ -20,6 +20,7 @@ Param(
 )
 
 . (Join-Path -Path $PSScriptRoot -ChildPath "..\AL-Go-Helper.ps1" -Resolve)
+Initialize-BuildResources
 Import-Module (Join-Path -Path $PSScriptRoot "..\.Modules\CompileFromWorkspace.psm1" -Resolve)
 Import-Module (Join-Path $PSScriptRoot '..\TelemetryHelper.psm1' -Resolve)
 Import-Module (Join-Path -Path $PSScriptRoot -ChildPath "..\DetermineProjectsToBuild\DetermineProjectsToBuild.psm1" -Resolve) -DisableNameChecking
@@ -39,6 +40,7 @@ if ($settings.appFolders.Count -eq 0 -and $settings.testFolders.Count -eq 0 -and
 }
 
 $projectFolder = Join-Path $baseFolder $project
+$compilerFolder = $null
 Push-Location $projectFolder
 try {
     # Set up output folders
@@ -97,7 +99,7 @@ try {
     }
 
     # Set up a compiler folder
-    $containerName = GetContainerName($project)
+    $containerName = GetContainerName
     $cacheFolder = ""
     if ($settings.gitHubRunner -like "windows-*" -or $settings.gitHubRunner -like "ubuntu-*") {
         # On GitHub-hosted runners, use a folder in the runner temp directory for caching to speed up subsequent builds
@@ -116,8 +118,19 @@ try {
         & $scriptOverrides['PreNewBcCompilerFolder'] -parameters $newCompilerFolderParameters
     }
 
+    # Only the PreNewBcCompilerFolder override can change the assigned name.
+    if ($newCompilerFolderParameters.containerName -cne "$($containerName)compiler") {
+        throw "PreNewBcCompilerFolder must preserve the compiler folder name assigned to this build job."
+    }
+    $expectedCompilerFolder = Join-Path $bcContainerHelperConfig.hostHelperFolder "compiler\$($newCompilerFolderParameters.containerName)"
+    if (Test-Path -LiteralPath $expectedCompilerFolder) {
+        throw "Compiler folder '$expectedCompilerFolder' already exists. It will not be replaced."
+    }
+    $compilerFolder = $expectedCompilerFolder
+    $env:_ALGoCleanCompilerFolder = 'true'
+    Add-Content -Encoding UTF8 -LiteralPath $env:GITHUB_ENV -Value "_ALGoCleanCompilerFolder=true"
     # Create the compiler folder
-    $compilerFolder = New-BcCompilerFolder @newCompilerFolderParameters
+    $null = New-BcCompilerFolder @newCompilerFolderParameters
 
     # Run PostNewBcCompilerFolder hook if available
     if ($scriptOverrides['PostNewBcCompilerFolder']) {

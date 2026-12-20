@@ -66,13 +66,13 @@ Describe "FindLatestSuccessfulCICDRun" {
         Should -Invoke Start-Sleep -ModuleName Github-Helper -Times 2 -Exactly
     }
 
-    It 'propagates request failures rather than returning a missing baseline' {
+    It 'propagates request failures after retries rather than returning a missing baseline' {
         Mock InvokeWebRequest -ModuleName Github-Helper { throw 'Request failed' }
 
         { FindLatestSuccessfulCICDRun -repository 'test/repo' -branch 'main' -token 'dummy' -retention 7 } | Should -Throw 'Request failed'
 
-        Should -Invoke InvokeWebRequest -ModuleName Github-Helper -Times 1 -Exactly
-        Should -Invoke Start-Sleep -ModuleName Github-Helper -Times 0 -Exactly
+        Should -Invoke InvokeWebRequest -ModuleName Github-Helper -Times 3 -Exactly
+        Should -Invoke Start-Sleep -ModuleName Github-Helper -Times 2 -Exactly
     }
 
     It 'paginates past unrelated and cancelled runs and accepts successful build jobs in a failed run' {
@@ -135,9 +135,104 @@ Describe "CheckBuildJobsInWorkflowRun" {
     }
 }
 
+Describe "GetReleaseNotes" {
+    It 'returns the response content so that non-ASCII characters survive ConvertFrom-Json' {
+        # Build the text from code points so the test does not depend on the encoding of this file
+        $expectedBody = "Pr$([char]0xFC)fung f$([char]0xFC)r Gr$([char]0xF6)$([char]0xDF)e $([char]0xC4)$([char]0xD6)$([char]0xDC) $([char]0x201E)Test$([char]0x201C)"
+        $json = @{ name = 'v1.0.0'; body = $expectedBody } | ConvertTo-Json -Compress
+        Mock Write-Host -ModuleName Github-Helper {}
+        Mock InvokeWebRequest -ModuleName Github-Helper {
+            # Emulates Windows PowerShell 5.1: converting the response object to a string replaces non-ASCII characters with '?'
+            $response = [pscustomobject]@{ Content = $json }
+            $response | Add-Member -MemberType ScriptMethod -Name ToString -Value { $this.Content -replace '[^\u0000-\u007F]', '?' } -Force
+            $response
+        }
+
+        $releaseNotes = GetReleaseNotes -token 'token' -repository 'test/repo' -api_url 'https://api.github.com' -tag_name '1.0.0' | ConvertFrom-Json
+
+        $releaseNotes.body | Should -BeExactly $expectedBody
+        Should -Invoke InvokeWebRequest -ModuleName Github-Helper -Times 1 -Exactly -ParameterFilter { $method -eq 'POST' -and $uri -eq 'https://api.github.com/repos/test/repo/releases/generate-notes' }
+    }
+}
+
+Describe "GetGitHubAppAuthToken" {
+    BeforeEach {
+        $script:installationResponses = [System.Collections.Queue]::new()
+        $script:tokenResponses = [System.Collections.Queue]::new()
+        Mock Start-Sleep -ModuleName Github-Helper {}
+        Mock Write-Host -ModuleName Github-Helper {}
+        Mock Write-Warning -ModuleName Github-Helper {}
+        Mock GenerateJwtForTokenRequest -ModuleName Github-Helper { 'jwt' }
+        Mock Invoke-RestMethod -ModuleName Github-Helper -ParameterFilter { $Method -eq 'GET' } {
+            $response = $script:installationResponses.Dequeue()
+            if ($response -is [System.Exception]) { throw $response }
+            $response
+        }
+        Mock Invoke-RestMethod -ModuleName Github-Helper -ParameterFilter { $Method -eq 'POST' } {
+            $response = $script:tokenResponses.Dequeue()
+            if ($response -is [System.Exception]) { throw $response }
+            $response
+        }
+    }
+
+    It 'retries a transient failure of the installation lookup' {
+        $script:installationResponses.Enqueue([System.Exception]::new('Response status code does not indicate success: 404 (Not Found).'))
+        $script:installationResponses.Enqueue(@{ access_tokens_url = 'https://api.github.com/app/installations/1/access_tokens' })
+        $script:tokenResponses.Enqueue(@{ token = 'installation-token' })
+
+        GetGitHubAppAuthToken -gitHubAppClientId 'clientId' -privateKey 'key' -api_url 'https://api.github.com' -repository 'test/repo' | Should -BeExactly 'installation-token'
+
+        Should -Invoke Invoke-RestMethod -ModuleName Github-Helper -Times 2 -Exactly -ParameterFilter { $Method -eq 'GET' -and $Uri -eq 'https://api.github.com/repos/test/repo/installation' }
+        Should -Invoke Invoke-RestMethod -ModuleName Github-Helper -Times 1 -Exactly -ParameterFilter { $Method -eq 'POST' }
+        Should -Invoke Start-Sleep -ModuleName Github-Helper -Times 1 -Exactly
+    }
+
+    It 'retries a transient failure of the token request' {
+        $script:installationResponses.Enqueue(@{ access_tokens_url = 'https://api.github.com/app/installations/1/access_tokens' })
+        $script:tokenResponses.Enqueue([System.Exception]::new('Response status code does not indicate success: 502 (Bad Gateway).'))
+        $script:tokenResponses.Enqueue(@{ token = 'installation-token' })
+
+        GetGitHubAppAuthToken -gitHubAppClientId 'clientId' -privateKey 'key' -api_url 'https://api.github.com' -repository 'test/repo' | Should -BeExactly 'installation-token'
+
+        Should -Invoke Invoke-RestMethod -ModuleName Github-Helper -Times 1 -Exactly -ParameterFilter { $Method -eq 'GET' }
+        Should -Invoke Invoke-RestMethod -ModuleName Github-Helper -Times 2 -Exactly -ParameterFilter { $Method -eq 'POST' -and $Uri -eq 'https://api.github.com/app/installations/1/access_tokens' }
+    }
+
+    It 'propagates the installation lookup failure after three attempts' {
+        1..3 | ForEach-Object { $script:installationResponses.Enqueue([System.Exception]::new('Response status code does not indicate success: 404 (Not Found).')) }
+
+        { GetGitHubAppAuthToken -gitHubAppClientId 'clientId' -privateKey 'key' -api_url 'https://api.github.com' -repository 'test/repo' } | Should -Throw '*404 (Not Found)*'
+
+        Should -Invoke Invoke-RestMethod -ModuleName Github-Helper -Times 3 -Exactly -ParameterFilter { $Method -eq 'GET' }
+        Should -Invoke Invoke-RestMethod -ModuleName Github-Helper -Times 0 -Exactly -ParameterFilter { $Method -eq 'POST' }
+        Should -Invoke Start-Sleep -ModuleName Github-Helper -Times 2 -Exactly
+    }
+}
+
 Describe "GitHub-Helper Tests" {
     BeforeAll {
         . (Join-Path $PSScriptRoot '../Actions/AL-Go-Helper.ps1')
+    }
+
+    It 'Get-ContentLF reads a literal path containing wildcard characters' {
+        $literalFile = Join-Path $TestDrive 'settings[1].json'
+        $wildcardMatch = Join-Path $TestDrive 'settings1.json'
+        Set-Content -LiteralPath $literalFile -Value "correct content"
+        Set-Content -LiteralPath $wildcardMatch -Value "wrong content"
+
+        Get-ContentLF -path $literalFile | Should -Be "correct content"
+    }
+
+    It 'Set-ContentLF writes to a literal path containing wildcard characters' {
+        $literalFile = Join-Path $TestDrive 'settings[1].json'
+        $wildcardMatch = Join-Path $TestDrive 'settings1.json'
+        Set-Content -LiteralPath $literalFile -Value "unchanged content"
+        Set-Content -LiteralPath $wildcardMatch -Value "unchanged content"
+
+        Set-ContentLF -path $literalFile -content "changed content"
+
+        Get-ContentLF -path $literalFile | Should -Be "changed content"
+        Get-ContentLF -path $wildcardMatch | Should -Be "unchanged content"
     }
 
     It 'SemVerStrToSemVerObj/SemVerObjToSemVerStr' {

@@ -20,7 +20,7 @@ function ValidateFiles
         Write-Host "- $filename $status"
         $extension = [System.IO.Path]::GetExtension($filename)
         $name = [System.IO.Path]::GetFileName($filename)
-        if (($extension -in $disallowedExtensions) -or ($name -in $disallowedFiles) -or $filename.StartsWith(".github/") -or $filename.Contains("/.AL-Go/") -or $filename.StartsWith(".AL-Go/")) {
+        if (($extension -in $disallowedExtensions) -or ($name -in $disallowedFiles) -or ($filename -match '^\.github(/|$)') -or ($filename -match '(^|/)\.AL-Go(/|$)')) {
             throw "Pull Request containing changes to scripts, workflows, CODEOWNERS or AL-Go configuration are not allowed from forks."
         }
     }

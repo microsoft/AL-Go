@@ -19,13 +19,119 @@ Param(
     [string] $previousAppsPath = ''
 )
 
+function New-RunPipelineContainerCredential {
+    <#
+    .SYNOPSIS
+        Creates an administrator credential for a RunPipeline build container.
+    .DESCRIPTION
+        Returns a random administrator credential that RunPipeline passes to Run-AlPipeline.
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingConvertToSecureStringWithPlainText', '', Justification = 'A container password must be generated as plain text to build a reusable credential')]
+    param()
+    $password = "Pass!$([GUID]::NewGuid().ToString())"
+    return (New-Object pscredential 'admin', (ConvertTo-SecureString -String $password -AsPlainText -Force))
+}
+
+function Set-RunPipelineContainerCredential {
+    <#
+    .SYNOPSIS
+        Adds a container credential to the Run-AlPipeline parameters.
+    .DESCRIPTION
+        Always adds the credential used to create the build container. When separate test execution
+        is eligible, masks and exports the credential so the later RunTests action can reconnect.
+    .PARAMETER runAlPipelineParams
+        Parameters passed to Run-AlPipeline.
+    .PARAMETER credential
+        Administrator credential used to create the build container.
+    .PARAMETER exportForRunTests
+        Exports the credential to GITHUB_ENV for the separate RunTests action.
+    #>
+    param(
+        [Parameter(Mandatory = $true)]
+        [hashtable] $runAlPipelineParams,
+        [Parameter(Mandatory = $true)]
+        [pscredential] $credential,
+        [switch] $exportForRunTests
+    )
+
+    $runAlPipelineParams["credential"] = $credential
+
+    if ($exportForRunTests) {
+        $containerCredentialPassword = $credential.GetNetworkCredential().Password
+        $containerCredentialJson = @{ "username" = $credential.UserName; "password" = $containerCredentialPassword } | ConvertTo-Json -Compress
+        $containerCredentialBase64 = [System.Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($containerCredentialJson))
+        Write-Host "::add-mask::$containerCredentialPassword"
+        Write-Host "::add-mask::$containerCredentialBase64"
+        Add-Content -Encoding UTF8 -Path $env:GITHUB_ENV -Value "containerCredential=$containerCredentialBase64"
+    }
+}
+
+function Get-SeparateTestActionIneligibilityReasons {
+    <#
+    .SYNOPSIS
+        Gets the reasons normal tests must remain in RunPipeline.
+    .DESCRIPTION
+        Returns deterministic reasons that prevent normal tests from being deferred to the separate
+        RunTests action. The final Run-AlPipeline parameters are inspected so custom and generated
+        ImportTestDataInBcContainer callbacks are handled consistently.
+    .PARAMETER settings
+        The analyzed AL-Go settings.
+    .PARAMETER additionalCountries
+        Additional countries configured for the build.
+    .PARAMETER runAlPipelineParams
+        The final Run-AlPipeline parameter hashtable.
+    #>
+    param(
+        [Parameter(Mandatory = $true)]
+        [hashtable] $settings,
+        [AllowNull()]
+        [AllowEmptyCollection()]
+        [AllowEmptyString()]
+        [string[]] $additionalCountries,
+        [Parameter(Mandatory = $true)]
+        [hashtable] $runAlPipelineParams
+    )
+
+    $reasons = @()
+    if ($settings.doNotRunTests) {
+        $reasons += "doNotRunTests is enabled"
+    }
+    if ($settings.doNotBuildTests) {
+        $reasons += "doNotBuildTests is enabled"
+    }
+    if ($settings.doNotPublishApps) {
+        $reasons += "doNotPublishApps is enabled"
+    }
+    if (@($additionalCountries | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }).Count -gt 0) {
+        $reasons += "additionalCountries is configured"
+    }
+    if ($runAlPipelineParams.ContainsKey("ImportTestDataInBcContainer") -and
+        $settings.doNotRunBcptTests -and $settings.doNotRunPageScriptingTests) {
+        $reasons += "ImportTestDataInBcContainer requires RunPipeline when BCPT and page scripting tests are disabled"
+    }
+    return @($reasons)
+}
+
 $containerBaseFolder = $null
+$containerBaseFolderCreated = $false
 $projectPath = $null
 
 try {
     . (Join-Path -Path $PSScriptRoot -ChildPath "..\AL-Go-Helper.ps1" -Resolve)
+    Initialize-BuildResources
+    $containerName = GetContainerName
     Import-Module (Join-Path $PSScriptRoot '..\TelemetryHelper.psm1' -Resolve)
     DownloadAndImportBcContainerHelper
+    $defaultNewContainerParameters = $bcContainerHelperConfig.defaultNewContainerParameters | ConvertTo-HashTable -recurse
+    $additionalParameters = @()
+    if ($defaultNewContainerParameters.ContainsKey('additionalParameters')) {
+        $additionalParameters = @($defaultNewContainerParameters.additionalParameters)
+    }
+    if ($additionalParameters -notcontains '--label creator=AL-Go') {
+        $additionalParameters += '--label creator=AL-Go'
+    }
+    $defaultNewContainerParameters.additionalParameters = $additionalParameters
+    $bcContainerHelperConfig.defaultNewContainerParameters = $defaultNewContainerParameters
     Import-Module (Join-Path -Path $PSScriptRoot -ChildPath "..\DetermineProjectsToBuild\DetermineProjectsToBuild.psm1" -Resolve) -DisableNameChecking
 
     if ($isWindows) {
@@ -36,8 +142,6 @@ try {
             docker pull --quiet $using:genericImageName
         } | Out-Null
     }
-
-    $containerName = GetContainerName($project)
 
     $ap = "$ENV:GITHUB_ACTION_PATH".Split('\')
     $branch = $ap[$ap.Count-2]
@@ -62,10 +166,11 @@ try {
         $allVolumes = "{$(((docker volume ls --format "'{{.Name}}': '{{.Mountpoint}}'") -join ",").Replace('\','\\').Replace("'",'"'))}" | ConvertFrom-Json | ConvertTo-HashTable
         $containerBaseFolder = Join-Path $allVolumes.hostHelperFolder $containerName
         if (Test-Path $containerBaseFolder) {
-            Remove-Item -Path $containerBaseFolder -Recurse -Force
+            throw "Build staging folder '$containerBaseFolder' already exists. It will not be replaced."
         }
         Write-Host "Creating temp folder"
         New-Item -Path $containerBaseFolder -ItemType Directory | Out-Null
+        $containerBaseFolderCreated = $true
         Copy-Item -Path $ENV:GITHUB_WORKSPACE -Destination $containerBaseFolder -Recurse -Force
         $baseFolder = Join-Path $containerBaseFolder (Get-Item -Path $ENV:GITHUB_WORKSPACE).BaseName
     }
@@ -292,7 +397,8 @@ try {
         $imageName = $settings.cacheImageName
         if ($imageName) {
             OutputGroupStart -Message "Flush ContainerHelper Cache"
-            Flush-ContainerHelperCache -cache 'all,exitedcontainers' -keepdays $settings.cacheKeepDays
+            # Retain shared caches and stopped AL-Go container maintenance, but never sweep compiler folders.
+            Flush-ContainerHelperCache -cache 'calSourceCache,filesCache,bcartifacts,alSourceCache,applicationCache,bakFolderCache,bcnuget,images,exitedcontainers,algocontainersonly' -keepdays $settings.cacheKeepDays
             OutputGroupEnd
         }
     }
@@ -316,8 +422,6 @@ try {
     # compiler warnings. Pass '' so Run-AlPipeline doesn't delete it at startup (it purges buildOutputFile
     # even though it won't recompile the prebuilt apps), preserving it for the build output artifact.
     $runAlPipelineBuildOutputFile = if ($settings.workspaceCompilation.enabled) { '' } else { $buildOutputFile }
-
-    Add-Content -Encoding UTF8 -Path $env:GITHUB_ENV -Value "containerName=$containerName"
 
     Set-Location $projectPath
     $scriptOverrides = Get-ScriptOverrides -ALGoFolderName $ALGoFolderName -OverrideScriptNames $runAlPipelineOverrides
@@ -474,6 +578,26 @@ try {
     $runAlPipelineParams["preprocessorsymbols"] = $settings.preprocessorSymbols
     $runAlPipelineParams["features"] = $settings.features
 
+    # The separate action needs one local container and must preserve Run-AlPipeline stages that cannot
+    # yet be reproduced after the build.
+    $separateTestActionIneligibilityReasons = @(Get-SeparateTestActionIneligibilityReasons `
+        -settings $settings `
+        -additionalCountries @($additionalCountries) `
+        -runAlPipelineParams $runAlPipelineParams)
+    $runTestsInSeparateAction = $settings.useSeparateTestAction.enabled -and $separateTestActionIneligibilityReasons.Count -eq 0
+    Add-Content -Encoding UTF8 -Path $env:GITHUB_ENV -Value "runTestsInSeparateAction=$runTestsInSeparateAction"
+
+    $containerCredential = New-RunPipelineContainerCredential
+    Set-RunPipelineContainerCredential -runAlPipelineParams $runAlPipelineParams -credential $containerCredential -exportForRunTests:$runTestsInSeparateAction
+
+    if ($runTestsInSeparateAction) {
+        Write-Host "useSeparateTestAction is enabled: skipping normal test execution in RunPipeline and keeping the container alive for the RunTests action"
+        $runAlPipelineParams["doNotRunTests"] = $true
+    }
+    elseif ($settings.useSeparateTestAction.enabled) {
+        Write-Host "::Notice::useSeparateTestAction is enabled, but the separate RunTests action will be skipped: $($separateTestActionIneligibilityReasons -join '; ')."
+    }
+
     Write-Host "Invoke Run-AlPipeline with buildmode $buildMode"
     Run-AlPipeline @runAlPipelineParams `
         -accept_insiderEula `
@@ -519,6 +643,7 @@ try {
         -pageScriptingTestResultsFolder (Join-Path $buildArtifactFolder 'PageScriptingTestResultDetails') `
         -CreateRuntimePackages:$CreateRuntimePackages `
         -appVersion ($versionNumber.MajorMinorVersion) -appBuild ($versionNumber.BuildNumber) -appRevision ($versionNumber.RevisionNumber) `
+        -keepContainer:$runTestsInSeparateAction `
         -uninstallRemovedApps
 
     if ($containerBaseFolder) {
@@ -565,9 +690,15 @@ finally {
     catch {
         Write-Host "Error getting event log from container: $($_.Exception.Message)"
     }
-    if ($containerBaseFolder -and (Test-Path $containerBaseFolder) -and $projectPath -and (Test-Path $projectPath)) {
-        Write-Host "Removing temp folder"
-        Remove-Item -Path (Join-Path $projectPath '*') -Recurse -Force
-        Write-Host "Done"
+    try {
+        if ($containerBaseFolderCreated -and $containerBaseFolder -and (Test-Path -LiteralPath $containerBaseFolder)) {
+            Write-Host "Removing temp folder"
+            Set-Location $env:GITHUB_WORKSPACE
+            Remove-Item -LiteralPath $containerBaseFolder -Recurse -Force
+            Write-Host "Done"
+        }
+    }
+    catch {
+        OutputWarning -message "Build staging folder cleanup failed: $($_.Exception.Message)"
     }
 }
