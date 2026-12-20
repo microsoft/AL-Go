@@ -1759,11 +1759,6 @@ function CreateDevEnv {
                     $appBuild = [Int32]([DateTime]::UtcNow.ToString('yyyyMMdd'))
                     $appRevision = [Int32]([DateTime]::UtcNow.ToString('HHmmss'))
                 }
-                14 {
-                    # Use maxValue
-                    $appBuild = 0
-                    $appRevision = $PRRevisionOffset
-                }
                 15 {
                     # Use maxValue
                     $appBuild = [Int32]::MaxValue
