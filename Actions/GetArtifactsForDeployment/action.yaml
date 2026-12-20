@@ -1,4 +1,5 @@
 name: Get Artifacts for deployment
+description: Get the artifacts for a specific deployment
 author: Microsoft Corporation
 inputs:
   shell:
@@ -19,6 +20,10 @@ inputs:
     description: Build mode used when building the artifacts
     required: false
     default: 'Default'
+  projects:
+    description: Projects to download
+    required: false
+    default: '*'
 runs:
   using: composite
   steps:
@@ -29,9 +34,10 @@ runs:
         _artifactsVersion: ${{ inputs.artifactsVersion }}
         _artifactsFolder: ${{ inputs.artifactsFolder }}
         _buildMode: ${{ inputs.buildMode }}
+        _projects: ${{ inputs.projects }}
       run: |
         ${{ github.action_path }}/../Invoke-AlGoAction.ps1 -ActionName "GetArtifactsForDeployment" -Action {
-          ${{ github.action_path }}/GetArtifactsForDeployment.ps1 -token $ENV:_token -artifactsVersion $ENV:_artifactsVersion -artifactsFolder $ENV:_artifactsFolder -buildMode $ENV:_buildMode
+          ${{ github.action_path }}/GetArtifactsForDeployment.ps1 -token $ENV:_token -artifactsVersion $ENV:_artifactsVersion -artifactsFolder $ENV:_artifactsFolder -buildMode $ENV:_buildMode -projects $ENV:_projects
         }
 branding:
   icon: terminal
