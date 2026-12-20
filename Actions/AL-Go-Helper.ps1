@@ -2149,13 +2149,15 @@ Function AnalyzeProjectDependencies {
             # Loop through all dependencies and locate the projects, containing the apps for which the current project has a dependency
             $foundDependencies = @()
             foreach($dependency in $dependencies) {
-                # Check whether dependency is already resolved by a previous build project
-                $depProject = @($projectsOrder | ForEach-Object { $_.Projects | Where-Object { $_ -ne $project -and $appDependencies."$_".apps -contains $dependency } })
-                if ($depProject.Count -gt 0) {
-                    continue
-                }
-                # Find the project that contains the app for which the current project has a dependency
+                # Prefer a provider that hasn't been built yet
                 $depProject = $projects | Where-Object { $_ -ne $project -and $appDependencies."$_".apps -contains $dependency } | Select-Object -First 1
+                if (-not $depProject) {
+                    # Check whether another provider has already resolved this dependency
+                    $alreadyBuilt = @($projectsOrder | ForEach-Object { $_.Projects | Where-Object { $_ -ne $project -and $appDependencies."$_".apps -contains $dependency } })
+                    if ($alreadyBuilt.Count -gt 0) {
+                        continue
+                    }
+                }
                 # Add this project and all projects on which that project has a dependency to the list of dependencies for the current project
                 if ($depProject) {
                     Write-Host "Add $depProject as a dependency for $project"
