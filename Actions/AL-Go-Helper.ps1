@@ -1759,11 +1759,6 @@ function CreateDevEnv {
                     $appBuild = [Int32]([DateTime]::UtcNow.ToString('yyyyMMdd'))
                     $appRevision = [Int32]([DateTime]::UtcNow.ToString('HHmmss'))
                 }
-                14 {
-                    # Use maxValue
-                    $appBuild = 0
-                    $appRevision = $PRRevisionOffset
-                }
                 15 {
                     # Use maxValue
                     $appBuild = [Int32]::MaxValue
@@ -2160,10 +2155,9 @@ Function AnalyzeProjectDependencies {
                     continue
                 }
                 # Find the project that contains the app for which the current project has a dependency
-                $depProject = $projects | Where-Object { $_ -ne $project -and $appDependencies."$_".apps -contains $dependency } | Select-Object -First 1
+                $depProjects = @($projects | Where-Object { $_ -ne $project -and $appDependencies."$_".apps -contains $dependency })
                 # Add this project and all projects on which that project has a dependency to the list of dependencies for the current project
-                if ($depProject) {
-                    Write-Host "Add $depProject as a dependency for $project"
+                foreach($depProject in $depProjects) {
                     $foundDependencies += $depProject
                     if ($projectDependencies.Keys -contains $depProject) {
                         $foundDependencies += $projectDependencies."$depProject"
