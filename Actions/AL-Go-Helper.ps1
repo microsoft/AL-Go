@@ -29,6 +29,7 @@ $defaultCICDPushBranches = @( 'main', 'release/*', 'feature/*' )
 $defaultCICDPullRequestBranches = @( 'main' )
 $defaultBcContainerHelperVersion = "preview"
 $notSecretProperties = @("Scopes","TenantId","BlobName","ContainerName","StorageAccountName","ServerUrl","ppUserName","GitHubAppClientId","EnvironmentName")
+$PRRevisionOffset = 100000000
 
 $runAlPipelineOverrides = @(
     "DockerPull"
@@ -1740,8 +1741,8 @@ function CreateDevEnv {
             if (($settings.versioningStrategy -band 16) -eq 16) {
                 # For versioningStrategy +16, the version number is taken from repoVersion setting
                 $repoVersion = [System.Version]$settings.repoVersion
-                if (($settings.versioningStrategy -band 15) -eq 3) {
-                    # For versioning strategy 3, we need to get the build number from repoVersion setting
+                if (($settings.versioningStrategy -band 15) -in @(3, 14)) {
+                    # For versioning strategies 3 and 14, we need to get the build number from repoVersion setting
                     if ($repoVersion.Build -eq -1) {
                         Write-Host "WARNING: RepoVersion setting only contains Major.Minor version. When using versioningStrategy 3, it should contain 3 digits"
                     }
@@ -1758,6 +1759,13 @@ function CreateDevEnv {
                     # USE DATETIME
                     $appBuild = [Int32]([DateTime]::UtcNow.ToString('yyyyMMdd'))
                     $appRevision = [Int32]([DateTime]::UtcNow.ToString('HHmmss'))
+                }
+                14 {
+                    # Use maxValue
+                    if (($settings.versioningStrategy -band 16) -ne 16) {
+                        $appBuild = 0
+                    }
+                    $appRevision = $PRRevisionOffset
                 }
                 15 {
                     # Use maxValue
@@ -2650,8 +2658,8 @@ function Get-VersionNumber() {
         # For versioningStrategy +16, the version number is taken from repoVersion setting
         $repoVersion = [System.Version]$Settings.repoVersion
         $majorMinorVersion = "$($repoVersion.Major).$($repoVersion.Minor)"
-        if (($Settings.versioningStrategy -band 15) -eq 3) {
-            # For versioning strategy 3, we need to get the build number from repoVersion setting
+        if (($Settings.versioningStrategy -band 15) -in @(3, 14)) {
+            # For versioning strategies 3 and 14, we need to get the build number from repoVersion setting
             $appBuild = $repoVersion.Build
             if ($appBuild -eq -1) {
                 OutputWarning -message "RepoVersion setting only contains Major.Minor version. When using versioningStrategy 3, it should contain 3 digits"
