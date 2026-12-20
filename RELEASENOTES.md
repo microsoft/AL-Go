@@ -49,6 +49,8 @@ Optional repository settings below show the defaults; ordinary deployments need 
 
 - Updated dotnet sign to version 0.9.1-beta.26552.4.
 
+- If two projects include the same app and another app has a dependency on that app, the project dependency tree is wrong
+
 - Issue 2455 - Incremental builds now reuse baseline artifacts for single-project repositories (project `.`), instead of always rebuilding the project.
 
 - Issue 2453 - Prevent parallel build modes from sharing container names or removing each other's containers.
