@@ -19,6 +19,9 @@ if ($buildMode -eq 'Default') {
     $buildModePrefix = ''
 }
 
+# Get artifacts for all projects
+$projects = "*"
+
 # Default artifact types (used for releases which only support default buildMode)
 $defaultArtifactTypes = @("Apps","TestApps","Dependencies","PowerPlatformSolution")
 
