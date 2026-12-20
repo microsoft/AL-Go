@@ -184,8 +184,24 @@ Describe "AL-Go-Helper tests" {
             $result.RevisionNumber | Should -Be 7
         }
 
+        It 'Strategy 30 (16+14) gets build number from repoVersion' {
+            $script:baseSettings.versioningStrategy = 30
+            $result = Get-VersionNumber -Settings $script:baseSettings
+            $result.MajorMinorVersion | Should -Be "3.1"
+            $result.BuildNumber | Should -Be 200
+            $result.RevisionNumber | Should -Be 7
+        }
+
         It 'Strategy 19 with two-digit repoVersion defaults build to 0 with warning' {
             $script:baseSettings.versioningStrategy = 19
+            $script:baseSettings.repoVersion = "2.4"
+            $result = Get-VersionNumber -Settings $script:baseSettings -WarningVariable warnings -WarningAction SilentlyContinue
+            $result.MajorMinorVersion | Should -Be "2.4"
+            $result.BuildNumber | Should -Be 0
+        }
+
+        It 'Strategy 30 with two-digit repoVersion defaults build to 0 with warning' {
+            $script:baseSettings.versioningStrategy = 30
             $script:baseSettings.repoVersion = "2.4"
             $result = Get-VersionNumber -Settings $script:baseSettings -WarningVariable warnings -WarningAction SilentlyContinue
             $result.MajorMinorVersion | Should -Be "2.4"
