@@ -15,6 +15,16 @@ Import-Module (Join-Path -Path $PSScriptRoot "GetArtifactsForDeployment.psm1")
 . (Join-Path -Path $PSScriptRoot -ChildPath "..\AL-Go-Helper.ps1" -Resolve)
 DownloadAndImportBcContainerHelper
 
+$settings = $env:Settings | ConvertFrom-Json | ConvertTo-HashTable -recurse
+$projects = ($projects.Split(',') | ForEach-Object {
+    if ($_ -eq '.') {
+        $settings.repoName
+    }
+    else {
+        $_
+    }
+}) -join ','
+
 # If buildMode is 'Default', set it to empty string (no prefix in artifact names)
 $buildModePrefix = $buildMode
 if ($buildMode -eq 'Default') {
