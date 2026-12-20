@@ -29,6 +29,7 @@ $defaultCICDPushBranches = @( 'main', 'release/*', 'feature/*' )
 $defaultCICDPullRequestBranches = @( 'main' )
 $defaultBcContainerHelperVersion = "preview"
 $notSecretProperties = @("Scopes","TenantId","BlobName","ContainerName","StorageAccountName","ServerUrl","ppUserName","GitHubAppClientId","EnvironmentName")
+$PRRevisionOffset = 100000000
 
 $runAlPipelineOverrides = @(
     "DockerPull"

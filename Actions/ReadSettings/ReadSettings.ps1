@@ -12,7 +12,6 @@
 . (Join-Path -Path $PSScriptRoot -ChildPath "..\AL-Go-Helper.ps1" -Resolve)
 
 $metadata = @{}
-$PRRevisionOffset = 100000000
 
 $settings = ReadSettings -project $project -buildMode $buildMode -workflowName $workflowName -metadata $metadata
 
