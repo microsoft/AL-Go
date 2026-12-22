@@ -451,6 +451,64 @@ Describe "Get-ProjectsToBuild" {
         $buildOrder[0].buildDimensions[1].project | Should -BeExactly "Project2"
     }
 
+    It 'selects a project when modified files match its projectBuildPatterns: <modifiedFile> (<patternSetting>)' -TestCases @(
+        @{ patternSetting = 'projectBuildPatterns'; modifiedFile = 'src/Layers/DE/BaseApp/x.al'; expectedProjects = @('Project1') }
+        @{ patternSetting = 'projectBuildPatterns'; modifiedFile = 'src/Layers/DEV/BaseApp/x.al'; expectedProjects = @() }
+        @{ patternSetting = 'projectBuildPatterns'; modifiedFile = 'Project2/app/x.al'; expectedProjects = @('Project2') }
+        @{ patternSetting = 'fullBuildPatterns'; modifiedFile = 'src/Layers/DE/BaseApp/x.al'; expectedProjects = @() }
+    ) {
+        param($patternSetting, $modifiedFile, $expectedProjects)
+
+        $appJson = @{ id = '83fb8305-4079-415d-a25d-8132f0436fd1'; name = 'My app'; publisher = 'Contoso'; version = '1.0.0.0' }
+        New-Item -Path "$baseFolder/Project1/.AL-Go/settings.json" -Value (@{ $patternSetting = @('src/Layers/DE/*') } | ConvertTo-Json) -type File -Force
+        New-Item -Path "$baseFolder/Project2/.AL-Go/settings.json" -type File -Force
+        New-Item -Path "$baseFolder/Project2/app/app.json" -Value (ConvertTo-Json $appJson) -type File -Force
+
+        $alGoSettings = @{ projects = @(); powerPlatformSolutionFolder = ''; useProjectDependencies = $false; fullBuildPatterns = @() }
+        $env:Settings = ConvertTo-Json $alGoSettings -Depth 99 -Compress
+
+        $modifiedFiles = @($modifiedFile.Replace('/', [System.IO.Path]::DirectorySeparatorChar))
+        $allProjects, $modifiedProjects, $projectsToBuild, $projectDependencies, $buildOrder = Get-ProjectsToBuild -baseFolder $baseFolder -modifiedFiles $modifiedFiles -buildAllProjects $false
+
+        $modifiedProjects | Should -BeExactly $expectedProjects
+        $projectsToBuild | Should -BeExactly $expectedProjects
+        # Project-level patterns must not trigger a repo-wide full build
+        Get-BuildAllProjects -baseFolder $baseFolder -modifiedFiles $modifiedFiles | Should -BeFalse
+    }
+
+    It 'does not rebuild all apps when only projectBuildPatterns match' {
+        $env:Settings = ConvertTo-Json @{ fullBuildPatterns = @(); projectBuildPatterns = @('src/Layers/DE/*') } -Depth 99 -Compress
+        $modifiedFiles = @('src/Layers/DE/BaseApp/x.al'.Replace('/', [System.IO.Path]::DirectorySeparatorChar))
+
+        Get-BuildAllApps -baseFolder $baseFolder -project 'Project1' -modifiedFiles $modifiedFiles | Should -BeFalse
+    }
+
+    It 'honors projectBuildPatterns from workflow conditional settings for the current workflow: <workflow>' -TestCases @(
+        @{ workflow = 'Pull Request Build'; expectedProjects = @('Project1') }
+        @{ workflow = 'CI/CD'; expectedProjects = @() }
+    ) {
+        param($workflow, $expectedProjects)
+
+        $originalWorkflow = $env:GITHUB_WORKFLOW
+        try {
+            $env:GITHUB_WORKFLOW = $workflow
+            $projectSettings = @{ ConditionalSettings = @( @{ workflows = @('Pull Request Build'); settings = @{ projectBuildPatterns = @('src/Layers/DE/*') } } ) }
+            New-Item -Path "$baseFolder/Project1/.AL-Go/settings.json" -Value (ConvertTo-Json $projectSettings -Depth 99) -type File -Force
+            New-Item -Path "$baseFolder/Project2/.AL-Go/settings.json" -type File -Force
+
+            $alGoSettings = @{ projects = @(); powerPlatformSolutionFolder = ''; useProjectDependencies = $false; fullBuildPatterns = @() }
+            $env:Settings = ConvertTo-Json $alGoSettings -Depth 99 -Compress
+
+            $modifiedFiles = @('src/Layers/DE/BaseApp/x.al'.Replace('/', [System.IO.Path]::DirectorySeparatorChar))
+            $allProjects, $modifiedProjects, $projectsToBuild, $projectDependencies, $buildOrder = Get-ProjectsToBuild -baseFolder $baseFolder -modifiedFiles $modifiedFiles -buildAllProjects $false
+
+            $modifiedProjects | Should -BeExactly $expectedProjects
+        }
+        finally {
+            $env:GITHUB_WORKFLOW = $originalWorkflow
+        }
+    }
+
     It 'loads independent projects correctly, if useProjectDependencies is set to false' {
         # Two independent projects, no dependencies
         New-Item -Path "$baseFolder/Project1/.AL-Go/settings.json" -type File -Force
