@@ -52,6 +52,58 @@ Describe "SignNavxApp" -Skip:($PSVersionTable.PSVersion.Major -lt 7) {
         [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseDeclaredVarsMoreThanAssignments', 'trustedSigningCertificateChain', Justification = 'Used by mocks.')]
         $trustedSigningCertificateChain = [System.Convert]::ToBase64String([System.Text.Encoding]::ASCII.GetBytes($pkcs7))
 
+        # Certificate of the fake timestamp service. A timestamp certificate must have timestamping as its only (and critical) enhanced key usage.
+        $timestampRequest = [System.Security.Cryptography.X509Certificates.CertificateRequest]::new('CN=Test Timestamp Service', [System.Security.Cryptography.RSA]::Create(2048), $sha256, $pkcs1)
+        $timestampKeyUsages = [System.Security.Cryptography.OidCollection]::new()
+        $timestampKeyUsages.Add([System.Security.Cryptography.Oid]::new('1.3.6.1.5.5.7.3.8')) | Out-Null
+        $timestampRequest.CertificateExtensions.Add([System.Security.Cryptography.X509Certificates.X509EnhancedKeyUsageExtension]::new($timestampKeyUsages, $true))
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseDeclaredVarsMoreThanAssignments', 'timestampCertificate', Justification = 'Used by mocks.')]
+        $timestampCertificate = $timestampRequest.CreateSelfSigned([DateTimeOffset]::UtcNow.AddDays(-1), [DateTimeOffset]::UtcNow.AddDays(10))
+
+        function New-DerElement([int] $tag, [byte[]] $content) {
+            $length = $content.Length
+            if ($length -lt 0x80) {
+                $header = [byte[]]@($tag, $length)
+            }
+            elseif ($length -lt 0x100) {
+                $header = [byte[]]@($tag, 0x81, $length)
+            }
+            else {
+                $header = [byte[]]@($tag, 0x82, ($length -shr 8), ($length -band 0xFF))
+            }
+            return , [byte[]]($header + $content)
+        }
+
+        # Creates the response to a RFC 3161 timestamp request, like a timestamp service does: a timestamp token (TSTInfo) signed by the timestamp service
+        function New-TimestampResponse([byte[]] $requestBytes) {
+            $request = $null
+            $bytesConsumed = 0
+            [System.Security.Cryptography.Pkcs.Rfc3161TimestampRequest]::TryDecode($requestBytes, [ref] $request, [ref] $bytesConsumed) | Should -BeTrue
+            $hashAlgorithm = New-DerElement 0x30 ([byte[]]([System.Security.Cryptography.CryptoConfig]::EncodeOID($request.HashAlgorithmId.Value) + [byte[]]@(0x05, 0x00)))
+            $messageImprint = New-DerElement 0x30 ([byte[]]($hashAlgorithm + (New-DerElement 0x04 $request.GetMessageHash().ToArray())))
+            $tstInfo = New-DerElement 0x30 ([byte[]](
+                    (New-DerElement 0x02 ([byte[]]@(1))) +
+                    [System.Security.Cryptography.CryptoConfig]::EncodeOID('1.2.3.4.1') +
+                    $messageImprint +
+                    (New-DerElement 0x02 ([byte[]]@(0x01, 0x02, 0x03))) +
+                    (New-DerElement 0x18 ([System.Text.Encoding]::ASCII.GetBytes([DateTime]::UtcNow.ToString('yyyyMMddHHmmss') + 'Z'))) +
+                    (New-DerElement 0x02 $request.GetNonce().ToArray())
+                ))
+
+            $timestampToken = [System.Security.Cryptography.Pkcs.SignedCms]::new([System.Security.Cryptography.Pkcs.ContentInfo]::new([System.Security.Cryptography.Oid]::new('1.2.840.113549.1.9.16.1.4'), $tstInfo))
+            $cmsSigner = [System.Security.Cryptography.Pkcs.CmsSigner]::new([System.Security.Cryptography.Pkcs.SubjectIdentifierType]::IssuerAndSerialNumber, $timestampCertificate)
+            $cmsSigner.IncludeOption = [System.Security.Cryptography.X509Certificates.X509IncludeOption]::EndCertOnly
+            $cmsSigner.DigestAlgorithm = [System.Security.Cryptography.Oid]::new('2.16.840.1.101.3.4.2.1')
+            # The signingCertificateV2 attribute, which identifies the certificate of the timestamp service by its SHA256 hash
+            $signingCertificateV2 = New-DerElement 0x30 (New-DerElement 0x30 (New-DerElement 0x30 (New-DerElement 0x04 ([System.Security.Cryptography.SHA256]::HashData($timestampCertificate.RawData)))))
+            $cmsSigner.SignedAttributes.Add([System.Security.Cryptography.AsnEncodedData]::new([System.Security.Cryptography.Oid]::new('1.2.840.113549.1.9.16.2.47'), $signingCertificateV2)) | Out-Null
+            $timestampToken.ComputeSignature($cmsSigner)
+
+            # Status 0 means that the timestamp is granted
+            $status = New-DerElement 0x30 (New-DerElement 0x02 ([byte[]]@(0)))
+            return , (New-DerElement 0x30 ([byte[]]($status + $timestampToken.Encode())))
+        }
+
         function ConvertTo-Base64Url([byte[]] $bytes) {
             return [System.Convert]::ToBase64String($bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_')
         }
@@ -217,6 +269,28 @@ Describe "SignNavxApp" -Skip:($PSVersionTable.PSVersion.Major -lt 7) {
 
         { & $scriptPath -FilesToSign $appFile -PfxFile $pfxFile -PfxPassword $pfxPassword -TimestampService '' } | Should -Throw $expectedError
         Get-Sha256 -bytes ([System.IO.File]::ReadAllBytes($appFile)) | Should -Be (Get-Sha256 -bytes ([byte[]]$bytes))
+    }
+
+    It 'Adds a timestamp from the timestamp service to the signature' {
+        $appFile = New-NavxFile -name 'timestamped.app'
+        $unsignedBytes = [System.IO.File]::ReadAllBytes($appFile)
+        Mock Invoke-WebRequest { return [PSCustomObject]@{ "Content" = New-TimestampResponse -requestBytes $Body } } -ParameterFilter { $Uri -eq 'http://timestamp.example.com' -and $ContentType -eq 'application/timestamp-query' }
+
+        & $scriptPath -FilesToSign $appFile -PfxFile $pfxFile -PfxPassword $pfxPassword -TimestampService 'http://timestamp.example.com'
+
+        $signature = Assert-ValidNavxSignature -path $appFile -unsignedBytes $unsignedBytes
+        Should -Invoke Invoke-WebRequest -Times 1 -Exactly
+        $timestampAttribute = @($signature.Signer.UnsignedAttributes | Where-Object { $_.Oid.Value -eq '1.3.6.1.4.1.311.3.3.1' })
+        $timestampAttribute.Count | Should -Be 1
+        $timestampToken = $null
+        $bytesConsumed = 0
+        [System.Security.Cryptography.Pkcs.Rfc3161TimestampToken]::TryDecode($timestampAttribute[0].Values[0].RawData, [ref] $timestampToken, [ref] $bytesConsumed) | Should -BeTrue
+        # The timestamp token is a timestamp of the signature, signed by the timestamp service
+        $timestampToken.TokenInfo.HashAlgorithmId.Value | Should -Be '2.16.840.1.101.3.4.2.1'
+        [System.Convert]::ToHexString($timestampToken.TokenInfo.GetMessageHash().ToArray()) | Should -Be (Get-Sha256 -bytes $signature.Signer.GetSignature())
+        $timestampSigner = $timestampToken.AsSignedCms().SignerInfos[0]
+        $timestampSigner.Certificate.Subject | Should -Be 'CN=Test Timestamp Service'
+        { $timestampSigner.CheckSignature($true) } | Should -Not -Throw
     }
 
     It 'Does not modify the file when the timestamp service fails' {
