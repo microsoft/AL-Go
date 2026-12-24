@@ -2,6 +2,8 @@
 
 Sign apps with a certificate stored in Azure Key Vault
 
+On Windows, the apps are signed using the [.NET Sign CLI](https://github.com/dotnet/sign). The .NET Sign CLI only supports Windows, so on other platforms the apps are signed using [SignNavxApp.ps1](SignNavxApp.ps1), which requires PowerShell 7.2 or later and doesn't depend on any external signing tools.
+
 ## INPUT
 
 ### ENV variables
