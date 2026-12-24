@@ -187,6 +187,65 @@
         $projectSettings.bcptTestFolders | Should -Contain $(Join-Path '.' 'bcptApp2')
     }
 
+    It 'Detects test apps and infers test toolkit installation from <libraryName> alone' -TestCases @(
+        @{ libraryName = 'Application Test Library'; libraryId = 'd852d5d2-a39d-4179-baeb-f99a19e32510' }
+        @{ libraryName = 'System Application Test Library'; libraryId = '9856ae4f-d1a7-46ef-89bb-6ef056398228' }
+        @{ libraryName = 'Tests-TestLibraries'; libraryId = '5d86850b-0d76-4eca-bd7b-951ad998e997' }
+    ) {
+        param($libraryName, $libraryId)
+
+        $projectFolder = Join-Path $TestDrive $libraryId
+        $appFolder = Join-Path $projectFolder 'My App'
+        $testFolder = Join-Path $projectFolder 'My App Tests'
+        New-Item -Path $appFolder, $testFolder -ItemType Directory | Out-Null
+        $appId = [Guid]::NewGuid().ToString()
+        @{
+            id = $appId
+            name = 'My App'
+            dependencies = @()
+        } | ConvertTo-Json -Depth 99 | Set-Content -Path (Join-Path $appFolder 'app.json') -Encoding UTF8
+        @{
+            id = [Guid]::NewGuid().ToString()
+            name = 'My App Tests'
+            dependencies = @(
+                @{ id = $appId; name = 'My App'; version = '28.0.0.0' }
+                @{ id = $libraryId; name = $libraryName; version = '28.0.0.0' }
+            )
+        } | ConvertTo-Json -Depth 99 | Set-Content -Path (Join-Path $testFolder 'app.json') -Encoding UTF8
+
+        $projectSettings = @{ appFolders = @(); testFolders = @(); bcptTestFolders = @() }
+        ResolveProjectFolders -baseFolder $projectFolder -project '.' -projectSettings ([ref] $projectSettings)
+
+        $projectSettings.appFolders | Should -HaveCount 1
+        $projectSettings.appFolders | Should -Contain (Join-Path '.' 'My App')
+        $projectSettings.testFolders | Should -HaveCount 1
+        $projectSettings.testFolders | Should -Contain (Join-Path '.' 'My App Tests')
+        $projectSettings.bcptTestFolders | Should -HaveCount 0
+
+        $settings = @{
+            type = 'PTE'
+            applicationDependency = '28.0.0.0'
+            appFolders = @()
+            testFolders = @()
+            bcptTestFolders = @()
+            appDependencies = @()
+            testDependencies = @()
+            projectsToTest = @()
+            installTestRunner = $false
+            installTestFramework = $false
+            installTestLibraries = $false
+            doNotRunBcptTests = $false
+            doNotBuildTests = $false
+            doNotRunTests = $false
+        }
+        $settings = AnalyzeRepo -settings $settings -baseFolder $projectFolder -doNotCheckArtifactSetting
+
+        $settings.installTestRunner | Should -BeTrue
+        $settings.installTestFramework | Should -BeTrue
+        $settings.installTestLibraries | Should -BeTrue
+        $settings.doNotRunTests | Should -BeFalse
+    }
+
     AfterAll {
         Pop-Location
         Remove-Item -Path $baseFolder -Recurse -Force

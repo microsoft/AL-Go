@@ -31,6 +31,11 @@ if (!$buildIt) {
     if ($buildMode -and $buildMode -ne 'Default') {
         $buildModePrefix = $buildMode
     }
+    # Artifacts for the root project ('.') are named after the repository, matching CalculateArtifactNames.ps1.
+    $artifactProject = $project
+    if ($artifactProject -eq '.') {
+        $artifactProject = $settings.repoName
+    }
     foreach($mask in @('Apps','TestApps','Dependencies','PowerPlatformSolution')) {
         # PowerPlatformSolution is always built with the 'Default' build mode, so its artifact is never build mode-prefixed.
         if ($mask -eq 'PowerPlatformSolution') {
@@ -39,7 +44,7 @@ if (!$buildIt) {
         else {
             $artifactMask = "$buildModePrefix$mask"
         }
-        $artifact = GetArtifactsFromWorkflowRun -workflowRun $baselineWorkflowRunId -token $token -api_url $env:GITHUB_API_URL -repository $env:GITHUB_REPOSITORY -mask $artifactMask -projects $project
+        $artifact = GetArtifactsFromWorkflowRun -workflowRun $baselineWorkflowRunId -token $token -api_url $env:GITHUB_API_URL -repository $env:GITHUB_REPOSITORY -mask $artifactMask -projects $artifactProject
         if ($artifact) {
             Write-Host "Artifact found for mask $artifactMask"
             if ($artifact -is [Array]) {
