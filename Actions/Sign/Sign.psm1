@@ -44,10 +44,37 @@ function Install-SigningTool() {
 
 <#
     .SYNOPSIS
+    Checks whether the current platform is Windows.
+#>
+function Test-IsWindowsPlatform() {
+    # $IsWindows is not defined in Windows PowerShell, which only runs on Windows
+    return ($PSVersionTable.PSVersion.Major -lt 6) -or $IsWindows
+}
+
+<#
+    .SYNOPSIS
+    Signs files using SignNavxApp.ps1.
+    .DESCRIPTION
+    Signs files using SignNavxApp.ps1, which doesn't depend on any signing tools and is used on platforms where the dotnet signing tool isn't supported.
+    .PARAMETER Parameters
+    The parameters for SignNavxApp.ps1.
+#>
+function Invoke-SignNavxApp() {
+    param(
+        [Parameter(Mandatory = $true)]
+        [hashtable] $Parameters
+    )
+
+    & (Join-Path -Path $PSScriptRoot -ChildPath "SignNavxApp.ps1" -Resolve) @Parameters
+}
+
+<#
+    .SYNOPSIS
     Signs files in a given path using a certificate from Azure Key Vault.
     .DESCRIPTION
     Signs files in a given path using a certificate from Azure Key Vault.
     Connection to the Azure Key Vault can be done using a service principal or a managed identity.
+    On Windows, the files are signed using the dotnet signing tool. The dotnet signing tool only supports Windows, on other platforms the files are signed using SignNavxApp.ps1.
     .PARAMETER KeyVaultName
     The name of the Azure Key Vault where the certificate is stored.
     .PARAMETER CertificateName
@@ -69,7 +96,7 @@ function Install-SigningTool() {
     .PARAMETER DigestAlgorithm
     The digest algorithm to use for signing and timestamping.
     .PARAMETER Verbosity
-    The verbosity level of the signing tool.
+    The verbosity level of the dotnet signing tool (not used on other platforms than Windows).
     .EXAMPLE
     Invoke-SigningTool -KeyVaultName "my-key-vault" -CertificateName "my-certificatename" -ClientId "my-client-id" -ClientSecret "my-client-secret" -TenantId "my-tenant-id" `
                     -FilesToSign "C:\path\to\files\*.app" -Description "Signed with AL-Go for GitHub" -DescriptionUrl "github.com/myorg/myrepo"
@@ -107,6 +134,44 @@ function Invoke-SigningTool() {
         [Parameter(Mandatory = $false)]
         [string] $Verbosity = "Information"
     )
+
+    if (-not (Test-IsWindowsPlatform)) {
+        # The dotnet signing tool only supports Windows. On other platforms, the files are signed using SignNavxApp.ps1
+        $signNavxAppParams = @{
+            "FilesToSign" = $FilesToSign
+            "Description" = $Description
+            "DescriptionUrl" = $DescriptionUrl
+            "TimestampService" = $TimestampService
+            "DigestAlgorithm" = $DigestAlgorithm
+        }
+        if ($PsCmdlet.ParameterSetName -eq "TrustedSigning") {
+            Write-Host "Invoking SignNavxApp using trusted signing"
+            $signNavxAppParams += @{
+                "SigningEndpoint" = $SigningEndpoint
+                "SigningAccount" = $SigningAccount
+                "SigningCertificateProfile" = $SigningCertificateProfile
+            }
+        }
+        else {
+            $signNavxAppParams += @{
+                "KeyVaultName" = $KeyVaultName
+                "CertificateName" = $CertificateName
+            }
+            if ($ClientId -and $ClientSecret -and $TenantId) {
+                Write-Host "Invoking SignNavxApp using clientId/clientSecret"
+                $signNavxAppParams += @{
+                    "ClientId" = $ClientId
+                    "ClientSecret" = $ClientSecret
+                    "TenantId" = $TenantId
+                }
+            }
+            else {
+                Write-Host "Invoking SignNavxApp using the current Azure context"
+            }
+        }
+        Invoke-SignNavxApp -Parameters $signNavxAppParams
+        return
+    }
 
     $signingToolExe = Install-SigningTool
 

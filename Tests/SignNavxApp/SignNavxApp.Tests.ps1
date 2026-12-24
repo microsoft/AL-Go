@@ -1,6 +1,6 @@
 $errorActionPreference = "Stop"; $ProgressPreference = "SilentlyContinue"; Set-StrictMode -Version 2.0
 
-# SignNavxApp.ps1 requires PowerShell 7
+# SignNavxApp.ps1 requires PowerShell 7. The tests are running in a separate step in the CI workflow, using PowerShell 7 on both Windows and Linux.
 Describe "SignNavxApp" -Skip:($PSVersionTable.PSVersion.Major -lt 7) {
     BeforeAll {
         if ($PSVersionTable.PSVersion.Major -lt 7) {
@@ -8,7 +8,7 @@ Describe "SignNavxApp" -Skip:($PSVersionTable.PSVersion.Major -lt 7) {
         }
 
         [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseDeclaredVarsMoreThanAssignments', 'scriptPath', Justification = 'False positive.')]
-        $scriptPath = Join-Path $PSScriptRoot '../Actions/Sign/SignNavxApp.ps1' -Resolve
+        $scriptPath = Join-Path $PSScriptRoot '../../Actions/Sign/SignNavxApp.ps1' -Resolve
         $sha256 = [System.Security.Cryptography.HashAlgorithmName]::SHA256
         $pkcs1 = [System.Security.Cryptography.RSASignaturePadding]::Pkcs1
 
@@ -142,6 +142,26 @@ Describe "SignNavxApp" -Skip:($PSVersionTable.PSVersion.Major -lt 7) {
             }
             throw "Unexpected request: $Method $Uri"
         }
+
+        # Signing with Azure Trusted Signing is a long-running operation, which is in progress when the status is requested the first time
+        function Get-TrustedSigningResponse($Method, $Uri, $Body) {
+            $profileUrl = 'https://weu.codesigning.azure.net/codesigningaccounts/my-account/certificateprofiles/my-profile'
+            if ("$Method" -eq 'Post' -and "$Uri" -eq "$($profileUrl):sign?api-version=2024-06-15") {
+                $request = $Body | ConvertFrom-Json
+                $request.signatureAlgorithm | Should -Be 'RS256'
+                $state.Signature = $signingKey.SignHash([System.Convert]::FromBase64String($request.digest), [System.Security.Cryptography.HashAlgorithmName]::SHA256, [System.Security.Cryptography.RSASignaturePadding]::Pkcs1)
+                $state.StatusRequests = 0
+                return [PSCustomObject]@{ "id" = 'my-operation-id'; "status" = 'InProgress'; "result" = [PSCustomObject]@{} }
+            }
+            if ("$Method" -eq 'Get' -and "$Uri" -eq "$profileUrl/sign/my-operation-id?api-version=2024-06-15") {
+                $state.StatusRequests++
+                if ($state.StatusRequests -lt 2) {
+                    return [PSCustomObject]@{ "id" = 'my-operation-id'; "status" = 'InProgress'; "result" = [PSCustomObject]@{} }
+                }
+                return [PSCustomObject]@{ "id" = 'my-operation-id'; "status" = 'Succeeded'; "result" = [PSCustomObject]@{ "signature" = [System.Convert]::ToBase64String($state.Signature); "signingCertificate" = $trustedSigningCertificateChain } }
+            }
+            throw "Unexpected request: $Method $Uri"
+        }
     }
 
     BeforeEach {
@@ -268,22 +288,9 @@ Describe "SignNavxApp" -Skip:($PSVersionTable.PSVersion.Major -lt 7) {
     It 'Signs an app with Azure Trusted Signing' {
         $appFile = New-NavxFile -name 'trustedsigning.app'
         $unsignedBytes = [System.IO.File]::ReadAllBytes($appFile)
-        $profileUrl = 'https://weu.codesigning.azure.net/codesigningaccounts/my-account/certificateprofiles/my-profile'
         Mock Invoke-RestMethod {
             $requests.Add(@{ "Method" = "$Method"; "Uri" = "$Uri"; "Authorization" = $Headers.Authorization })
-            if ("$Method" -eq 'Post' -and "$Uri" -eq "$($profileUrl):sign?api-version=2024-06-15") {
-                $request = $Body | ConvertFrom-Json
-                $request.signatureAlgorithm | Should -Be 'RS256'
-                $state.Signature = $signingKey.SignHash([System.Convert]::FromBase64String($request.digest), [System.Security.Cryptography.HashAlgorithmName]::SHA256, [System.Security.Cryptography.RSASignaturePadding]::Pkcs1)
-                return [PSCustomObject]@{ "id" = 'my-operation-id'; "status" = 'InProgress'; "result" = [PSCustomObject]@{} }
-            }
-            if ("$Method" -eq 'Get' -and "$Uri" -eq "$profileUrl/sign/my-operation-id?api-version=2024-06-15") {
-                if ($requests.Count -lt 3) {
-                    return [PSCustomObject]@{ "id" = 'my-operation-id'; "status" = 'InProgress'; "result" = [PSCustomObject]@{} }
-                }
-                return [PSCustomObject]@{ "id" = 'my-operation-id'; "status" = 'Succeeded'; "result" = [PSCustomObject]@{ "signature" = [System.Convert]::ToBase64String($state.Signature); "signingCertificate" = $trustedSigningCertificateChain } }
-            }
-            throw "Unexpected request: $Method $Uri"
+            return Get-TrustedSigningResponse -Method $Method -Uri $Uri -Body $Body
         }
 
         & $scriptPath -FilesToSign $appFile -SigningEndpoint 'https://weu.codesigning.azure.net/' -SigningAccount 'my-account' -SigningCertificateProfile 'my-profile' -AccessToken 'my-access-token' -TimestampService ''
@@ -302,5 +309,60 @@ Describe "SignNavxApp" -Skip:($PSVersionTable.PSVersion.Major -lt 7) {
         { & $scriptPath -FilesToSign $appFile -SigningEndpoint 'weu.codesigning.azure.net' -SigningAccount 'my-account' -SigningCertificateProfile 'my-profile' -AccessToken 'my-access-token' -TimestampService '' } | Should -Throw '*ended with status Failed*'
 
         Get-Sha256 -bytes ([System.IO.File]::ReadAllBytes($appFile)) | Should -Be (Get-Sha256 -bytes $unsignedBytes)
+    }
+
+    # The Sign action uses SignNavxApp.ps1 on other platforms than Windows, where the dotnet signing tool isn't supported
+    Context 'Sign action on other platforms than Windows' {
+        BeforeAll {
+            Import-Module (Join-Path $PSScriptRoot '../../Actions/Sign/Sign.psm1') -Force -DisableNameChecking
+            function global:Get-AzAccessToken { param($ResourceUrl) throw "Get-AzAccessToken should be mocked (called for $ResourceUrl)" }
+        }
+
+        AfterAll {
+            Remove-Module Sign -Force -ErrorAction SilentlyContinue
+            Remove-Item -Path 'function:\Get-AzAccessToken' -ErrorAction SilentlyContinue
+        }
+
+        BeforeEach {
+            Mock Write-Host {} -ModuleName Sign
+            Mock Start-Sleep {} -ModuleName Sign
+            Mock Test-IsWindowsPlatform { return $false } -ModuleName Sign
+            Mock Install-SigningTool { throw 'The dotnet signing tool should not be used on other platforms than Windows' } -ModuleName Sign
+        }
+
+        It 'Signs an app with a certificate in Azure Key Vault using clientId and clientSecret' {
+            $appFile = New-NavxFile -name 'action-keyvault.app'
+            $unsignedBytes = [System.IO.File]::ReadAllBytes($appFile)
+            Mock Invoke-RestMethod {
+                if ("$Uri" -eq 'https://login.microsoftonline.com/my-tenant-id/oauth2/v2.0/token') {
+                    return [PSCustomObject]@{ "access_token" = 'token-from-client-secret' }
+                }
+                $requests.Add(@{ "Method" = "$Method"; "Uri" = "$Uri"; "Authorization" = $Headers.Authorization })
+                return Get-KeyVaultResponse -Method $Method -Uri $Uri -Body $Body
+            } -ModuleName Sign
+
+            Invoke-SigningTool -KeyVaultName 'my-vault' -CertificateName 'my-certificate' -ClientId 'my-client-id' -ClientSecret 'my-client-secret' -TenantId 'my-tenant-id' `
+                -FilesToSign (Join-Path $TestDrive 'action-key*.app') -Description 'Signed with AL-Go for GitHub' -DescriptionUrl 'https://github.com/org/repo' -TimestampService '' -DigestAlgorithm 'SHA256'
+
+            Assert-ValidNavxSignature -path $appFile -unsignedBytes $unsignedBytes | Out-Null
+            $requests.Method | Should -Be @('Get', 'Post')
+            $requests.Authorization | Select-Object -Unique | Should -Be 'Bearer token-from-client-secret'
+        }
+
+        It 'Signs an app with Azure Trusted Signing using the current Azure context' {
+            $appFile = New-NavxFile -name 'action-trustedsigning.app'
+            $unsignedBytes = [System.IO.File]::ReadAllBytes($appFile)
+            Mock Get-AzAccessToken { return [PSCustomObject]@{ "Token" = [System.Net.NetworkCredential]::new('', "token-for-$ResourceUrl").SecurePassword } } -ModuleName Sign
+            Mock Invoke-RestMethod {
+                $requests.Add(@{ "Method" = "$Method"; "Uri" = "$Uri"; "Authorization" = $Headers.Authorization })
+                return Get-TrustedSigningResponse -Method $Method -Uri $Uri -Body $Body
+            } -ModuleName Sign
+
+            Invoke-SigningTool -SigningEndpoint 'https://weu.codesigning.azure.net' -SigningAccount 'my-account' -SigningCertificateProfile 'my-profile' `
+                -FilesToSign $appFile -Description 'Signed with AL-Go for GitHub' -DescriptionUrl 'https://github.com/org/repo' -TimestampService ''
+
+            Assert-ValidNavxSignature -path $appFile -unsignedBytes $unsignedBytes | Out-Null
+            $requests.Authorization | Select-Object -Unique | Should -Be 'Bearer token-for-https://codesigning.azure.net'
+        }
     }
 }
