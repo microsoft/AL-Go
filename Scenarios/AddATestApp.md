@@ -90,9 +90,9 @@ and enable the [useRequiredTestIsolation](settings.md#useRequiredTestIsolation) 
 
 Things to be aware of:
 
-- Within a test app, test codeunits requiring `Disabled` isolation run after all other tests. Their database changes are not rolled back, so they should clean up after themselves. The changes are also visible to test apps running later in the same build. Set [restoreDatabases](settings.md#restoreDatabases) to `[ "BeforeEachTestApp" ]` to start each test app with a clean database.
-- A `RunTestsInBcContainer.ps1` [override](settings.md#scriptoverrides) is called twice for test apps where only some test codeunits require `Disabled` isolation. Pass `$parameters` on to `Run-TestsInBcContainer`, as `testRunnerCodeunitId` and `testCodeunitRange` determine which tests to run in each call.
-- When [useSeparateTestAction](settings.md#useSeparateTestAction) is enabled, the built-in AlTool runner always honors `RequiredTestIsolation`, including `Function`. There, the setting only applies to `RunTestsInBcContainer.ps1` overrides.
+- Within a test app, test codeunits requiring `Disabled` isolation run after all other tests. Their database changes are not rolled back, so they should clean up after themselves. The changes are also visible to test apps running later in the same build. The order of the test apps can differ between builds, so a test app can fail in one build and pass in the next. Set [restoreDatabases](settings.md#restoreDatabases) to `[ "BeforeEachTestApp" ]` to start each test app with a clean database.
+- A `RunTestsInBcContainer.ps1` [override](settings.md#scriptoverrides) is called once for each `RequiredTestIsolation` value used in a test app, if any of its test codeunits require `Disabled` or `Function` isolation. Pass `$parameters` on to `Run-TestsInBcContainer`, as `testRunnerCodeunitId`, `testCodeunitRange` and `requiredTestIsolation` determine which tests to run in each call.
+- When [useSeparateTestAction](settings.md#useSeparateTestAction) is enabled, the built-in AlTool runner honors `RequiredTestIsolation`, including `Function`, without this setting. There, the setting only applies to `RunTestsInBcContainer.ps1` overrides. If `useSeparateTestAction.testType` is also specified, the AlTool runner skips test codeunits requiring `Disabled` or `Function` isolation.
 
 ______________________________________________________________________
 

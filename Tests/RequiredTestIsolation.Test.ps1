@@ -127,11 +127,10 @@ Describe 'RequiredTestIsolation' {
 
             Invoke-TestsWithRequiredIsolation -parameters $script:parameters -testAppFile 'test.app' -runTests $script:runTests | Should -BeTrue
 
-            $script:calls.Count | Should -Be 2
-            $script:calls[0].testRunnerCodeunitId | Should -Be '130450'
-            $script:calls[0].testCodeunitRange | Should -Be '50101|50102'
-            $script:calls[1].testRunnerCodeunitId | Should -Be '130451'
-            $script:calls[1].testCodeunitRange | Should -Be '50100|50103'
+            $script:calls.Count | Should -Be 3
+            @($script:calls | ForEach-Object { $_.testRunnerCodeunitId }) | Should -Be @('130450', '130450', '130451')
+            @($script:calls | ForEach-Object { $_.testCodeunitRange }) | Should -Be @('50102', '50101', '50100|50103')
+            @($script:calls | ForEach-Object { "$($_['requiredTestIsolation'])" }) | Should -Be @('Codeunit', '', 'Disabled')
             foreach ($call in $script:calls) {
                 $call.extensionId | Should -Be 'app-id'
                 $call.disabledTests | Should -Be @('one')
@@ -170,6 +169,46 @@ Describe 'RequiredTestIsolation' {
             $script:calls[0].testCodeunitRange | Should -Be '50100'
             $script:warnings.Count | Should -Be 1
             $script:warnings[0] | Should -BeLike '*function isolation*50100 Codeunit 50100*'
+        }
+
+        It 'Runs every codeunit once with the right test runner when testType is <TestType> and the app requires <Isolations>' -TestCases @(
+            foreach ($testType in @('', 'IntegrationTest')) {
+                @{ TestType = $testType; Isolations = @('None', 'Codeunit') }
+                @{ TestType = $testType; Isolations = @('None', 'Codeunit', 'Function') }
+                @{ TestType = $testType; Isolations = @('None', 'Codeunit', 'Function', 'Disabled') }
+                @{ TestType = $testType; Isolations = @('Disabled') }
+            }
+        ) {
+            param($TestType, $Isolations)
+            $script:codeunits = @(for ($i = 0; $i -lt $Isolations.Count; $i++) { @{ Id = 50100 + $i; Isolation = $Isolations[$i] } })
+            Set-AppSymbols @{ Codeunits = @($script:codeunits | ForEach-Object { New-CodeunitSymbol -id $_.Id -isolation $_.Isolation }) }
+            if ($TestType) { $script:parameters.testType = $TestType }
+
+            # Selects codeunits like page 130455 and codeunit "Test Suite Mgt." in the Test Runner app
+            $script:executed = @()
+            $selectAndRun = {
+                param([hashtable] $parameters)
+                $selected = $script:codeunits
+                $isolation = "$($parameters['requiredTestIsolation'])"
+                if ($parameters['testCodeunitRange']) {
+                    $ids = $parameters.testCodeunitRange -split '\|'
+                    $selected = @($selected | Where-Object { $ids -contains $_.Id })
+                    $isolationFilter = @($(if ($isolation) { $isolation } else { 'None' }))
+                }
+                else {
+                    $isolationFilter = @($(if ($isolation) { $isolation } else { 'None', 'Codeunit' }))
+                }
+                if ($parameters['testType']) {
+                    $selected = @($selected | Where-Object { $isolationFilter -contains $_.Isolation })
+                }
+                $script:executed += @($selected | ForEach-Object { "$($_.Id):$($parameters.testRunnerCodeunitId)" })
+                return $true
+            }
+
+            Invoke-TestsWithRequiredIsolation -parameters $script:parameters -testAppFile 'test.app' -runTests $selectAndRun | Should -BeTrue
+
+            $expected = @($script:codeunits | ForEach-Object { "$($_.Id):$(if ($_.Isolation -eq 'Disabled') { '130451' } else { '130450' })" })
+            @($script:executed | Sort-Object) | Should -Be $expected
         }
 
         It 'Runs all tests and returns false when tests fail with test runner <Runner>' -TestCases @(

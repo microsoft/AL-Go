@@ -106,8 +106,9 @@ function Get-TestCodeunitsFromAppFile {
     Runs the tests of one test app, honoring the RequiredTestIsolation of its test codeunits.
 .DESCRIPTION
     Test codeunits with RequiredTestIsolation = Disabled run last, using the test runner without isolation.
-    All other test codeunits run first, using the test runner with codeunit isolation. Apps without test
-    codeunits requiring Disabled isolation run in a single call.
+    All other test codeunits run first, using the test runner with codeunit isolation. Apps with test codeunits
+    requiring Disabled or Function isolation run in one call for each RequiredTestIsolation value in the app.
+    Other apps run in a single call.
 .PARAMETER parameters
     Parameters for Run-TestsInBcContainer, as supplied to a RunTestsInBcContainer override.
 .PARAMETER testAppFile
@@ -145,21 +146,27 @@ function Invoke-TestsWithRequiredIsolation {
         OutputWarning -message "Business Central does not include a test runner with function isolation. These test codeunits in $app will run with codeunit isolation: $(@($functionIsolation | ForEach-Object { "$($_.Id) $($_.Name)" }) -join ', ')"
     }
 
-    $isolationDisabled = @($testCodeunits | Where-Object { $_.RequiredTestIsolation -eq 'Disabled' })
-    $isolationEnabled = @($testCodeunits | Where-Object { $_.RequiredTestIsolation -ne 'Disabled' })
-
     # The test tool keeps using the test runner from the previous call unless it is specified, and
     # testCodeunitRange replaces the extensionId filter, so it must only match codeunits in this app.
+    # When testType is specified, by AL-Go or by an override, testCodeunitRange only selects codeunits with exactly
+    # the specified requiredTestIsolation (default None), so different values cannot share a call.
     $testRuns = @()
-    if ($isolationDisabled.Count -eq 0) {
+    if (@($testCodeunits | Where-Object { $_.RequiredTestIsolation -notin @('None', 'Codeunit') }).Count -eq 0) {
         $testRuns += @{ "testRunnerCodeunitId" = $isolationCodeunitTestRunnerId }
     }
     else {
-        if ($isolationEnabled.Count -gt 0) {
-            $testRuns += @{ "testRunnerCodeunitId" = $isolationCodeunitTestRunnerId; "testCodeunitRange" = $isolationEnabled.Id -join '|' }
+        $isolationGroups = @($testCodeunits | Group-Object -Property RequiredTestIsolation | Sort-Object -Property { $_.Name -eq 'Disabled' }, Name)
+        foreach ($isolationGroup in $isolationGroups) {
+            $testRun = @{
+                "testRunnerCodeunitId" = $(if ($isolationGroup.Name -eq 'Disabled') { $isolationDisabledTestRunnerId } else { $isolationCodeunitTestRunnerId })
+                "testCodeunitRange"    = $isolationGroup.Group.Id -join '|'
+            }
+            if ($isolationGroup.Name -ne 'None') {
+                $testRun["requiredTestIsolation"] = $isolationGroup.Name
+            }
+            $testRuns += $testRun
         }
-        $testRuns += @{ "testRunnerCodeunitId" = $isolationDisabledTestRunnerId; "testCodeunitRange" = $isolationDisabled.Id -join '|' }
-        Write-Host "Running $($isolationEnabled.Count) test codeunit(s) with codeunit isolation, then $($isolationDisabled.Count) with isolation disabled"
+        Write-Host "Running test codeunits by RequiredTestIsolation: $(@($isolationGroups | ForEach-Object { "$($_.Name) ($($_.Count))" }) -join ', ')"
     }
 
     $allTestsPassed = $true
