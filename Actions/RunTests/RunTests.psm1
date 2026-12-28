@@ -7,6 +7,7 @@
 #>
 
 Import-Module (Join-Path $PSScriptRoot 'AlToolTestRunner.psm1' -Resolve) -DisableNameChecking -Force
+Import-Module (Join-Path $PSScriptRoot '..\.Modules\RequiredTestIsolation.psm1' -Resolve) -Force
 
 function Get-TestAppsToRun {
     <#
@@ -336,7 +337,12 @@ function Invoke-AlGoTestRun {
                     if (-not [string]::IsNullOrWhiteSpace($testType)) {
                         $runTestsParams["testType"] = $testType
                     }
-                    $passed = & $runTestsOverride -parameters $runTestsParams
+                    if ($settings.ContainsKey("useRequiredTestIsolation") -and $settings.useRequiredTestIsolation) {
+                        $passed = Invoke-TestsWithRequiredIsolation -parameters $runTestsParams -testAppFile $testApp.Path -runTests $runTestsOverride
+                    }
+                    else {
+                        $passed = & $runTestsOverride -parameters $runTestsParams
+                    }
                 }
                 else {
                     $passed = Invoke-AlToolTestRun `

@@ -60,6 +60,40 @@ Files contain an array of AL codeunit names and method names. `method` can be a 
 
 All matching files are combined. This convention is supported by Run-AlPipeline and the separate RunTests action. Tests are still compiled; only the listed methods are excluded from execution.
 
+## Test isolation <a id="testIsolation"></a>
+
+By default, all tests run with codeunit isolation: database changes are rolled back after each test codeunit, even if the test called `Commit()`. Some tests cannot run that way. For example, code that calls `StartSession` fails with *Sessions can only be started in tests that are run by a TestRunner that has TestIsolation set to Disabled*, and tests calling an API need their data to be committed.
+
+To run these tests in your workflows, set the [RequiredTestIsolation](https://learn.microsoft.com/en-us/dynamics365/business-central/dev-itpro/developer/properties/devenv-requiredtestisolation-property) property on the test codeunit (requires runtime 16.0, Business Central 27):
+
+```al
+codeunit 50100 "My Integration Tests"
+{
+    Subtype = Test;
+    RequiredTestIsolation = Disabled;
+}
+```
+
+and enable the [useRequiredTestIsolation](settings.md#useRequiredTestIsolation) setting:
+
+```json
+{
+  "useRequiredTestIsolation": true
+}
+```
+
+| RequiredTestIsolation | Test runner |
+| :-- | :-- |
+| `None`, `Codeunit` | 130450 *Test Runner - Isol. Codeunit* |
+| `Disabled` | 130451 *Test Runner - Isol. Disabled* |
+| `Function` | 130450 *Test Runner - Isol. Codeunit*, with a warning. Business Central does not include a test runner with function isolation. |
+
+Things to be aware of:
+
+- Within a test app, test codeunits requiring `Disabled` isolation run after all other tests. Their database changes are not rolled back, so they should clean up after themselves. The changes are also visible to test apps running later in the same build. Set [restoreDatabases](settings.md#restoreDatabases) to `[ "BeforeEachTestApp" ]` to start each test app with a clean database.
+- A `RunTestsInBcContainer.ps1` [override](settings.md#scriptoverrides) is called twice for test apps where only some test codeunits require `Disabled` isolation. Pass `$parameters` on to `Run-TestsInBcContainer`, as `testRunnerCodeunitId` and `testCodeunitRange` determine which tests to run in each call.
+- When [useSeparateTestAction](settings.md#useSeparateTestAction) is enabled, the built-in AlTool runner always honors `RequiredTestIsolation`, including `Function`. There, the setting only applies to `RunTestsInBcContainer.ps1` overrides.
+
 ______________________________________________________________________
 
 [back](../README.md)

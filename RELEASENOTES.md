@@ -1,3 +1,7 @@
+### Run tests with the isolation they require
+
+The new `useRequiredTestIsolation` setting (default `false`) runs test codeunits with the test isolation specified by their `RequiredTestIsolation` property. Tests which need isolation to be disabled, such as tests using `StartSession` or calling APIs, can now run in your workflows alongside your other tests instead of being listed in `disabledTests.json`. An existing `RunTestsInBcContainer` override is still used. Requires Business Central 27 or later. See [Test isolation](Scenarios/AddATestApp.md#testIsolation).
+
 ### AL-Go settings schema
 
 The settings schema now recognizes `enableAppSourceCop`, `enablePerTenantExtensionCop`, `CICDPushBranches`, `CICDPullRequestBranches`, `BcContainerHelperVersion`, `trustedNuGetFeeds`, `ConditionalSettings`, `workflowSchedule`, and `workflowConcurrency`.
