@@ -73,6 +73,8 @@ The other properties in the deliverToAppSource structure are **optional** and de
 > [!NOTE]
 > The includeDependencies requires you to also set `generateDependencyArtifact` to `true` (like shown above). GenerateDependencyArtifact will create a build and a release artifact with the dependent apps used for building the app. includeDependencies will include a number of these apps as library apps when submitting.
 
+If the project's library apps and included dependencies contain multiple versions of the same app, AL-Go submits only the highest included version to avoid duplicate extension ID errors. The main app is submitted separately and is not included again as a library app. The dependency build and release artifacts are unchanged.
+
 > [!NOTE]
 > When having multiple projects in an AL-Go for GitHub repository, you should set `UseProjectDependencies` to `true` in the **repository settings file** *(.github/AL-Go-Settings.json)* and run Update AL-Go System Files to only build the library apps once and reuse them in the depending projects.
 

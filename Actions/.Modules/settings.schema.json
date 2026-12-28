@@ -3,6 +3,35 @@
     "description": "Schema for AL-Go settings",
     "type": "object",
     "properties": {
+        "adminCenterApi": {
+            "type": "object",
+            "default": {
+                "baseUrl": "https://api.businesscentral.dynamics.com",
+                "applicationFamily": "BusinessCentral",
+                "operationTimeoutMinutes": 30
+            },
+            "description": "Optional repository target for native Admin Center reads, PTE publishing and polling in the standard Deploy action in both templates (CI/CD and Publish To Environment). Independent of BcContainerHelper configuration. Does not change Automation, AppSource or web-client configuration. See https://aka.ms/ALGoSettings#adminCenterApi",
+            "properties": {
+                "baseUrl": {
+                    "type": "string",
+                    "default": "https://api.businesscentral.dynamics.com",
+                    "pattern": "^(|https://[^\\s?#]+)$",
+                    "description": "HTTPS API root without credentials, query or fragment. Defaults to https://api.businesscentral.dynamics.com; an explicit empty string also uses this endpoint. Sets the default resource for an isolated Admin authentication context; explicit AUTHCONTEXT scopes or resource are preserved."
+                },
+                "applicationFamily": {
+                    "type": "string",
+                    "minLength": 1,
+                    "pattern": "\\S",
+                    "default": "BusinessCentral",
+                    "description": "Application family used by Admin Center installed-app reads, PTE publishing and operation polling. Never inferred from baseUrl. Automation URLs do not contain a family segment."
+                },
+                "operationTimeoutMinutes": {
+                    "type": "integer",
+                    "default": 30,
+                    "description": "Per-app elapsed polling timeout in minutes after a native PTE upload completes, in CI/CD and Publish To Environment in both templates. 0 disables this deadline; a negative integer emits a warning and is treated as 0. Workflow/job timeouts still apply. Does not change upload/request timeouts or consecutive transient status-read retries. Does not affect Automation publishing."
+                }
+            }
+        },
         "type": {
             "type": "string",
             "minLength": 1,
@@ -289,6 +318,138 @@
             "type": "boolean",
             "description": "Enable code analyzers on test apps. See https://aka.ms/ALGoSettings#enablecodeanalyzersonTestapps"
         },
+        "enableAppSourceCop": {
+            "type": "boolean",
+            "description": "Enable AppSourceCop. If not set, AppSourceCop is enabled when the project type is AppSource App. See https://aka.ms/ALGoSettings#enableAppSourceCop"
+        },
+        "enablePerTenantExtensionCop": {
+            "type": "boolean",
+            "description": "Enable PerTenantExtensionCop. If not set, PerTenantExtensionCop is enabled when the project type is PTE. See https://aka.ms/ALGoSettings#enablePerTenantExtensionCop"
+        },
+        "BCQuality": {
+            "type": "object",
+            "description": "Configures the trusted BCQuality marketplace consumed by AL-Go agents. See https://aka.ms/ALGoSettings#BCQuality",
+            "properties": {
+                "marketplaceRepo": {
+                    "type": "string",
+                    "format": "uri",
+                    "pattern": "^https://github\\.com/[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?/(?![^/?#]+\\.git/?$)[A-Za-z0-9._-]{1,100}/?$",
+                    "description": "Trusted public or private GitHub repository containing the BCQuality marketplace."
+                },
+                "version": {
+                    "type": "string",
+                    "pattern": "^[0-9]+\\.[0-9]+$",
+                    "default": "1.11",
+                    "description": "BCQuality content version installed from the corresponding v-prefixed marketplace tag."
+                },
+                "enabledLayers": {
+                    "type": "array",
+                    "default": [],
+                    "uniqueItems": true,
+                    "items": {
+                        "type": "string",
+                        "enum": [
+                            "microsoft",
+                            "community",
+                            "custom"
+                        ]
+                    },
+                    "description": "BCQuality content layers retained for agent execution. An empty list retains microsoft, community, and custom."
+                },
+                "disabledSkills": {
+                    "type": "array",
+                    "uniqueItems": true,
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    "description": "Repository-relative BCQuality skill paths removed before agent execution."
+                },
+                "knowledge": {
+                    "type": "object",
+                    "properties": {
+                        "allow": {
+                            "type": "array",
+                            "uniqueItems": true,
+                            "items": {
+                                "type": "string",
+                                "minLength": 1
+                            },
+                            "description": "Knowledge globs retained within enabled layers; an empty list retains all enabled-layer knowledge."
+                        },
+                        "deny": {
+                            "type": "array",
+                            "uniqueItems": true,
+                            "items": {
+                                "type": "string",
+                                "minLength": 1
+                            },
+                            "description": "Knowledge globs removed after the allow filter is applied."
+                        }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                        "allow",
+                        "deny"
+                    ]
+                }
+            },
+            "additionalProperties": false,
+            "required": [
+                "marketplaceRepo",
+                "version",
+                "enabledLayers",
+                "disabledSkills",
+                "knowledge"
+            ]
+        },
+        "CodeReviewAgent": {
+            "type": "object",
+            "description": "Configures Copilot code review for AL pull requests. This repository-level setting is applied by Update AL-Go System Files. See https://aka.ms/ALGoSettings#CodeReviewAgent",
+            "properties": {
+                "enabled": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Enable Copilot code review in PTE and AppSource repositories. Update AL-Go System Files adds the automatic review triggers only when true; otherwise it removes the review workflows. Raw templates are manual-only and skip manual runs."
+                },
+                "branches": {
+                    "type": "array",
+                    "default": [],
+                    "uniqueItems": true,
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    "description": "Ordered GitHub Actions target branch patterns that trigger Copilot code review, including ! exclusions. An empty list reviews main."
+                },
+                "model": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Copilot model used for final self-review and consolidation."
+                },
+                "leafModel": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Copilot model used for isolated review leaf processes."
+                },
+                "excludedAuthors": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    "description": "GitHub login names whose pull requests are excluded from Copilot code review."
+                }
+            },
+            "additionalProperties": false,
+            "required": [
+                "enabled",
+                "branches",
+                "model",
+                "leafModel",
+                "excludedAuthors"
+            ]
+        },
         "customCodeCops": {
             "type": "array",
             "items": {
@@ -383,6 +544,27 @@
         "doNotRunTests": {
             "type": "boolean"
         },
+        "useSeparateTestAction": {
+            "type": "object",
+            "default": {
+                "enabled": false,
+                "testType": ""
+            },
+            "description": "PREVIEW: Configuration for running normal tests in a separate RunTests action. See https://aka.ms/ALGoSettings#useSeparateTestAction",
+            "properties": {
+                "enabled": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "When true, normal tests (testFolders) run in a separate RunTests action against the build container kept alive by RunPipeline. Builds with additionalCountries continue to run normal tests inside RunPipeline so every country is tested."
+                },
+                "testType": {
+                    "type": "string",
+                    "default": "",
+                    "description": "Optional test type for the separate RunTests action. The built-in AlTool runner supports UnitTest, IntegrationTest, and Uncategorized; blank runs all test types. Custom RunTestsInBcContainer overrides may interpret other values such as Legacy."
+                }
+            },
+            "additionalProperties": false
+        },
         "doNotRunBcptTests": {
             "type": "boolean"
         },
@@ -438,7 +620,13 @@
                         "type": "string",
                         "enum": ["includeDependencies"]
                     },
-                    "description": "An array of settings to be overwritten by the current deliverToAppSource setting. See https://aka.ms/ALGoSettings#overwriteSettings"
+                    "description": "An array of deliverToAppSource properties to replace instead of merge. A previously protected property can only be replaced when this source also protects it. See https://aka.ms/ALGoSettings#overwriteSettings"
+                },
+                "protectedSettings": {
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "default": [],
+                    "description": "An array of deliverToAppSource properties protected from later sources that do not also protect them. Each named property must have a value in the same source. Replacing the entire deliverToAppSource object discards these protections unless the parent is protected. See https://aka.ms/ALGoSettings#protectedSettings"
                 }
             },
             "required": [
@@ -505,11 +693,13 @@
             "description": "The shell to be used for the GitHub runner. See https://aka.ms/ALGoSettings#githubrunnershell"
         },
         "cacheImageName": {
-            "type": "string"
+            "type": "string",
+            "description": "When using self-hosted runners or localDevEnv, cacheImageName specifies the prefix for the docker image created for increased performance. Set to an empty string to retain the previous local-development behavior. See https://aka.ms/ALGoSettings#cacheimagename"
         },
         "cacheKeepDays": {
             "type": "number",
-            "description": "Number of days to keep the cache. See https://aka.ms/ALGoSettings#cachekeepdays"
+            "default": 3,
+            "description": "Days to retain shared caches and stopped AL-Go-labeled containers on self-hosted runners when cacheImageName is nonempty. Setting 0 can disrupt concurrent builds. See https://aka.ms/ALGoSettings#cachekeepdays"
         },
         "alwaysBuildAllProjects": {
             "type": "boolean",
@@ -595,6 +785,27 @@
             "pattern": "^(pull_request|pull_request_target)$",
             "description": "The type of pull request trigger. See https://aka.ms/ALGoSettings#pullrequesttrigger"
         },
+        "CICDPushBranches": {
+            "type": "array",
+            "items": {
+                "type": "string"
+            },
+            "default": ["main", "release/*", "feature/*"],
+            "description": "An array of branches (branch patterns) that trigger the CI/CD workflow on push. Run Update AL-Go System Files after changing this setting. See https://aka.ms/ALGoSettings#CICDPushBranches"
+        },
+        "CICDPullRequestBranches": {
+            "type": "array",
+            "items": {
+                "type": "string"
+            },
+            "default": ["main"],
+            "description": "An array of target branches (branch patterns) that trigger the Pull Request Build workflow. Run Update AL-Go System Files after changing this setting. See https://aka.ms/ALGoSettings#CICDPullRequestBranches"
+        },
+        "skipDraftPullRequests": {
+            "type": "boolean",
+            "default": false,
+            "description": "Skip AL-Go's built-in draft PR build jobs in PTE and AppSource Pull Request Build workflows. PregateCheck retains its existing fork validation. Custom jobs remain user-managed and are not modified. Supports pull_request and pull_request_target; merge-queue builds are unchanged. Run Update AL-Go System Files after changing this setting. See https://aka.ms/ALGoSettings#skipdraftpullrequests"
+        },
         "bcptThresholds": {
             "type": "object",
             "properties": {
@@ -673,6 +884,20 @@
                 },
                 "defaultReleaseMD": {
                     "type": "string"
+                },
+                "overwriteSettings": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "enum": ["includeProjects", "excludeProjects"]
+                    },
+                    "description": "An array of alDoc properties to replace instead of merge. A previously protected property can only be replaced when this source also protects it. See https://aka.ms/ALGoSettings#overwriteSettings"
+                },
+                "protectedSettings": {
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "default": [],
+                    "description": "An array of alDoc properties protected from later sources that do not also protect them. Each named property must have a value in the same source. Replacing the entire alDoc object discards these protections unless the parent is protected. See https://aka.ms/ALGoSettings#protectedSettings"
                 }
             },
             "required": [
@@ -686,15 +911,7 @@
                 "footer",
                 "defaultIndexMD",
                 "defaultReleaseMD"
-            ],
-            "overwriteSettings": {
-                "type": "array",
-                "items": {
-                    "type": "string",
-                    "enum": ["includeProjects", "excludeProjects"]
-                },
-                "description": "An array of settings to be overwritten by the current alDoc setting. See https://aka.ms/ALGoSettings#overwriteSettings"
-            }
+            ]
         },
         "commitOptions": {
             "type": "object",
@@ -723,7 +940,13 @@
                         "type": "string",
                         "enum": ["pullRequestLabels"]
                     },
-                    "description": "An array of settings to be overwritten by the current commitOptions setting. See https://aka.ms/ALGoSettings#overwriteSettings"
+                    "description": "An array of commitOptions properties to replace instead of merge. A previously protected property can only be replaced when this source also protects it. See https://aka.ms/ALGoSettings#overwriteSettings"
+                },
+                "protectedSettings": {
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "default": [],
+                    "description": "An array of commitOptions properties protected from later sources that do not also protect them. Each named property must have a value in the same source. Replacing the entire commitOptions object discards these protections unless the parent is protected. See https://aka.ms/ALGoSettings#protectedSettings"
                 }
             },
             "required": [
@@ -756,6 +979,39 @@
             "type": "boolean",
             "description": "Trust Microsoft NuGet feeds. See https://aka.ms/ALGoSettings#trustMicrosoftNuGetFeeds"
         },
+        "trustedNuGetFeeds": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "url": {
+                        "type": "string",
+                        "description": "The URL of the NuGet feed."
+                    },
+                    "authTokenSecret": {
+                        "type": "string",
+                        "description": "The name of a secret containing the authentication token for a private NuGet feed."
+                    },
+                    "patterns": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "description": "Only trust packages where the ID matches one of these patterns. Defaults to all packages (*)."
+                    },
+                    "fingerprints": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "description": "Only trust packages signed with a certificate matching one of these fingerprints."
+                    }
+                },
+                "required": ["url"]
+            },
+            "default": [],
+            "description": "An array of NuGet feed specifications used for dependency resolution. See https://aka.ms/ALGoSettings#trustedNuGetFeeds"
+        },
         "useGitSubmodules": {
             "type": "string"
         },
@@ -771,7 +1027,15 @@
                 "type": "string",
                 "enum": ["unusedALGoSystemFiles", "projects", "additionalCountries", "appDependencies", "appFolders", "testDependencies", "testFolders", "bcptTestFolders", "pageScriptingTests", "restoreDatabases", "installApps", "installTestApps", "customCodeCops", "configPackages", "appSourceCopMandatoryAffixes", "deliverToAppSource", "appDependencyProbingPaths", "incrementalBuilds", "environments", "buildModes", "bcptThresholds", "fullBuildPatterns", "excludeEnvironments", "alDoc", "commitOptions", "trustedSigning"]
             },
-            "description": "An array of settings to be overwritten by the current settings. See https://aka.ms/ALGoSettings#overwriteSettings"
+            "description": "An array of settings to be replaced instead of merged by the current source. An earlier protected setting can only be replaced when this source also protects it. The meta settings ConditionalSettings, overwriteSettings, and protectedSettings are ignored when listed in overwriteSettings. To replace a setting conditionally, use overwriteSettings inside the settings object of a matching ConditionalSettings block. See https://aka.ms/ALGoSettings#overwriteSettings"
+        },
+        "protectedSettings": {
+            "type": "array",
+            "items": {
+                "type": "string"
+            },
+            "default": [],
+            "description": "An optional array of settings protected from later sources that do not also protect them. Each named setting must have a value in the same source. Used during merging but not included in the resolved settings. The meta settings ConditionalSettings, overwriteSettings, and protectedSettings are ignored when listed in protectedSettings. To protect a setting conditionally, use protectedSettings inside the settings object of a matching ConditionalSettings block. See https://aka.ms/ALGoSettings#protectedSettings"
         },
         "reportSuppressedDiagnostics": {
             "type": "boolean",
@@ -782,6 +1046,7 @@
             "type": "object",
             "properties": {
                 "filesToInclude": {
+                    "description": "An array of file specifications to include in the update. Files that match these specifications are copied from the template to the repository. When used in a custom template's settings, inclusions are also propagated from the original template to consumer repos even if the files no longer exist in the custom template.",
                     "type": "array",
                     "items": {
                         "type": "object",
@@ -798,6 +1063,10 @@
                                 "type": "string",
                                 "description": "The destination folder where the files should be updated, relative to the repository root. If not specified, defaults to the same as the source file folder."
                             },
+                            "destinationName": {
+                                "type": "string",
+                                "description": "The filename to use at the destination. If specified, overrides the source filename, allowing the file to be renamed when copied. Should be used together with a filter that matches a single file."
+                            },
                             "perProject": {
                                 "type": "boolean",
                                 "description": "Indicates whether the file update should be applied per project. In that case, the destinationFolder is considered relative to each project folder."
@@ -806,6 +1075,7 @@
                     }
                 },
                 "filesToExclude": {
+                    "description": "An array of file specifications to exclude from the update. Files that match these specifications are not copied from the template to the repository. Existing destination files selected for exclusion are removed unless another included source targets the same destination. When a custom template is in use, exclusion rules from the custom template or consumer repository settings are matched against files in both the custom template and the original AL-Go template.",
                     "type": "array",
                     "items": {
                         "type": "object",
@@ -827,6 +1097,31 @@
             "type": "boolean",
             "description": "Indicates whether the project can be postponed in the build order to optimize build times. See https://aka.ms/ALGoSettings#postponeProjectInBuildOrder"
         },
+        "workflowSchedule": {
+            "type": "object",
+            "properties": {
+                "cron": {
+                    "type": "string",
+                    "description": "The cron expression used to schedule workflow runs."
+                },
+                "includeBranches": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "description": "Branch patterns for scheduled runs. Multi-branch scheduling is currently supported only for Update AL-Go System Files."
+                }
+            },
+            "required": ["cron"],
+            "description": "Schedule a workflow using a cron expression. Set this in workflow-specific or conditional settings and run Update AL-Go System Files for changes to take effect. When omitted, no schedule is added. See https://aka.ms/ALGoSettings#workflowSchedule"
+        },
+        "workflowConcurrency": {
+            "type": ["array", "string"],
+            "items": {
+                "type": "string"
+            },
+            "description": "A YAML line or an array of YAML lines controlling workflow concurrency. Set this in workflow-specific or conditional settings and run Update AL-Go System Files for changes to take effect. Defaults depend on the workflow. See https://aka.ms/ALGoSettings#workflowConcurrency"
+        },
         "workflowDefaultInputs": {
             "type": "array",
             "items": {
@@ -843,6 +1138,85 @@
                 "required": ["name", "value"]
             },
             "description": "An array of workflow input default values. See https://aka.ms/ALGoSettings#workflowDefaultInputs"
+        },
+        "BcContainerHelperVersion": {
+            "type": "string",
+            "description": "The version of BcContainerHelper to use, such as a specific version, latest, preview, or dev. Defaults to latest (or preview for AL-Go preview). See https://aka.ms/ALGoSettings#BcContainerHelperVersion"
+        },
+        "ConditionalSettings": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "repositories": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "description": "Apply settings to repositories matching these patterns."
+                    },
+                    "projects": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "description": "Apply settings to projects matching these patterns."
+                    },
+                    "buildModes": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "description": "Apply settings when building with build modes matching these patterns."
+                    },
+                    "branches": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "description": "Apply settings to branches matching these patterns."
+                    },
+                    "workflows": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "description": "Apply settings to workflows matching these patterns."
+                    },
+                    "users": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "description": "Apply settings for users matching these patterns."
+                    },
+                    "triggers": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "description": "Apply settings when GITHUB_EVENT_NAME matches one of these values."
+                    },
+                    "settings": {
+                        "description": "The settings to apply when all specified conditions are met."
+                    }
+                },
+                "required": ["settings"]
+            },
+            "description": "An array of settings blocks applied when all specified conditions are met. See https://aka.ms/ALGoSettings#conditional-settings"
+        }
+    },
+    "patternProperties": {
+        "^DeployTo": {
+            "type": "object",
+            "description": "Structure with additional properties for the environment specified. See https://aka.ms/ALGoSettings#deployto",
+            "properties": {
+                "unpublishOldVersions": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Optional boolean, default false. After successful Scope PTE deployment through Automation on Business Central 25.4 or later, unpublishes only selected primary apps' uninstalled versions older than the currently installed version, including apps skipped because the same or a newer version is installed. With the Admin Center route, explicit cleanup is skipped; Business Central manages background cleanup, whose timing and retained versions are not guaranteed. This setting does not control background cleanup. Skipped cleanup and cleanup failures are warnings; does not apply to Scope Dev or custom deployments. See https://aka.ms/ALGoSettings#deployto"
+                }
+            }
         }
     }
 }

@@ -118,12 +118,14 @@ The CI workflow automatically runs all unit tests on both Windows (PowerShell 5)
 In the e2eTests folder, in the AL-Go repository, there are 3 types of end to end tests.
 
 - Test-AL-Go.ps1 contains an end-2-end test scenario and is in E2E.yaml run for all combinations of Public/Private, Windows/Linux, Single/Multiproject and PTE/AppSource.
-- Test-AL-Go-Upgrade.ps1 contains an end-2-end upgrade scenario and is run for all prior releases of AL-Go for GitHub to test that you can successfully upgrade that version to the latestand run CI/CD successfully.
+- Test-AL-Go-Upgrade.ps1 contains an end-2-end upgrade scenario and is run for prior releases of AL-Go for GitHub at or above the configured TestUpgradesFromVersion cutoff to test that you can successfully upgrade that version to the latest and run CI/CD successfully.
 - The scenarios folder contains a set of AL-Go scenarios, which tests specific functionality end to end. Every folder under e2eTests/scenarios, which contains a runtests.ps1 will be run as a scenario test, like:
   - UseProjectDependencies - create a repo with multiple projects and set **UseProjectDependencies** to modify CI/CD and other build workflows to build projects in the right order
   - GitHubPackages - create 3 repositories using GitHub Packages as dependency resolver and check that artifacts are built properly
   - SpecialCharacters - testing that various settings (+ publisher name and app name) can contain special national characters
   - and more...
+
+E2E templates and test repositories default to private; the existing matrix split is unchanged. Setup authenticates template downloads and provisions workflow credentials before the first push.
 
 In your personal fork, you can now run the end to end tests, if the following pre-requisites are available:
 
@@ -147,13 +149,16 @@ In your personal fork, you can now run the end to end tests, if the following pr
 
 - You need the following secrets:
 
-  - **ALGOAUTHAPP** needs to be a JSON-formatted secret containing GitHubAppClientId and PrivateKey for a GitHub App with the following repo read & write permissions: _Actions, Administration, Content, Packages, Pages, Pull Requests and Workflows_.
+  - **ALGOAUTHAPP** needs to be a JSON-formatted secret containing GitHubAppClientId and PrivateKey for a GitHub App with the following repo read & write permissions: _Actions, Administration, Content, Packages, Pages, Pull Requests and Workflows_. Install the App on all test repositories, including private templates.
   - **AdminCenterApiCredentials** needs to be the adminCenterApiCredentials as described [here](CreateOnlineDevEnv2.md).
   - **E2E_PRIVATE_KEY** a private key for the GitHub app installed on the GitHub organization used for testing
   - **E2EAZURECREDENTIALS** a federated credential set up as described [here](secrets.md#federated-credential)
   - **E2E_GHPACKAGESPAT** a classic PAT with the following permissions: write:packages, delete:packages
 
 Run the End to end tests by running the *End to end tests* workflow and specify your organization in the corresponding field.
+
+Organization policies must allow the tested features on private repositories. The ReferenceDocumentation scenario requires an anonymously readable Pages site.
+
 End to end testing will create a lot of repositories called tmpXYZ, where XYZ is a random letter combination. If End to end tests are failing, the tmp repositories are NOT removed, but can be used for troubleshooting.
 You can run the *Cleanup after failed E2E* workflow to cleanup these repositories.
 
