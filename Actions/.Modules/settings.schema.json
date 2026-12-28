@@ -484,6 +484,10 @@
         "treatTestFailuresAsWarnings": {
             "type": "boolean"
         },
+        "useRequiredTestIsolation": {
+            "type": "boolean",
+            "description": "Run test codeunits with the test isolation specified in their RequiredTestIsolation property. See https://aka.ms/ALGoSettings#useRequiredTestIsolation"
+        },
         "rulesetFile": {
             "type": "string"
         },

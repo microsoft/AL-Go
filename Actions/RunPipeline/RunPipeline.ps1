@@ -578,6 +578,24 @@ try {
     $runAlPipelineParams["preprocessorsymbols"] = $settings.preprocessorSymbols
     $runAlPipelineParams["features"] = $settings.features
 
+    if ($settings.useRequiredTestIsolation) {
+        Import-Module (Join-Path $PSScriptRoot '..\.Modules\RequiredTestIsolation.psm1' -Resolve)
+        Trace-Information -Message "Using RequiredTestIsolation to select test runners"
+
+        $testAppLocations = @((Join-Path $projectPath '.output'), (Join-Path $buildArtifactFolder 'TestApps')) + @($install.TestApps | Where-Object { $_ } | ForEach-Object { $_.Trim('()') })
+        $runTestsScriptBlock = if ($runAlPipelineParams.ContainsKey('RunTestsInBcContainer')) {
+            $runAlPipelineParams.RunTestsInBcContainer
+        }
+        else {
+            { Param([Hashtable]$parameters) Run-TestsInBcContainer @parameters }
+        }
+        $runAlPipelineParams["RunTestsInBcContainer"] = {
+            Param([Hashtable]$parameters)
+            $testAppFile = Find-TestAppFile -appId $parameters.extensionId -appName $parameters.appName -path $testAppLocations
+            Invoke-TestsWithRequiredIsolation -parameters $parameters -testAppFile $testAppFile -runTests $runTestsScriptBlock
+        }
+    }
+
     # The separate action needs one local container and must preserve Run-AlPipeline stages that cannot
     # yet be reproduced after the build.
     $separateTestActionIneligibilityReasons = @(Get-SeparateTestActionIneligibilityReasons `

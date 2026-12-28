@@ -276,6 +276,7 @@ function GetDefaultSettings
             "enabled"                                   = $false
             "testType"                                  = ""
         }
+        "useRequiredTestIsolation"                      = $false
         "doNotRunBcptTests"                             = $false
         "doNotRunPageScriptingTests"                    = $false
         "doNotPublishApps"                              = $false

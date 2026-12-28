@@ -422,6 +422,33 @@ Describe 'RunTests.psm1 Tests' {
             Remove-Item -Path $projectPath -Recurse -Force
         }
 
+        It 'Runs an override through Invoke-TestsWithRequiredIsolation only when useRequiredTestIsolation is <Enabled>' -TestCases @(
+            @{ Enabled = $true }
+            @{ Enabled = $false }
+        ) {
+            param($Enabled)
+            $projectPath = New-TestProject -CompiledTestApps @('App1.Test.app')
+            $script:overrideCalls = 0
+            $override = { param($parameters) $script:overrideCalls++; return $true }
+            Mock -ModuleName RunTests Invoke-TestsWithRequiredIsolation { return (& $runTests $parameters) }
+            $settings = @{
+                doNotRunTests                  = $false
+                runTestsInAllInstalledTestApps = $false
+                companyName                    = ''
+                treatTestFailuresAsWarnings    = $false
+                testFolders                    = @(Get-TestFoldersForProject -ProjectPath $projectPath)
+                useRequiredTestIsolation       = $Enabled
+            }
+
+            Invoke-AlGoTestRun -settings $settings -projectPath $projectPath -containerName 'test' -credential $testCredential -runTestsOverride $override
+
+            $script:overrideCalls | Should -Be 1
+            Should -Invoke -ModuleName RunTests Invoke-TestsWithRequiredIsolation -Times ([int] $Enabled) -Exactly -ParameterFilter {
+                [System.IO.Path]::GetFileName($testAppFile) -eq 'App1.Test.app' -and $parameters.appName -eq 'App1.Test'
+            }
+            Remove-Item -Path $projectPath -Recurse -Force
+        }
+
         It 'Passes an override-specific testType without built-in validation' {
             Mock -ModuleName RunTests Invoke-AlToolTestRun {
                 throw 'The built-in runner should not be called'

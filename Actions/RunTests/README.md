@@ -8,4 +8,4 @@ Compiled apps are matched to normal `testFolders`; eligible installed test apps 
 
 Produced results remain in the project folder for AnalyzeTests and are copied to `.buildartifacts/TestResults.xml`. The action refreshes `ContainerEventLog.evtx` after execution.
 
-The override `.AL-Go/RunTestsInBcContainer.ps1` replaces the built-in test runner. It is invoked once per selected test app with `-parameters` containing the standard BcContainerHelper test arguments and returns whether all tests passed.
+The override `.AL-Go/RunTestsInBcContainer.ps1` replaces the built-in test runner. It is invoked once per selected test app with `-parameters` containing the standard BcContainerHelper test arguments and returns whether all tests passed. When `useRequiredTestIsolation` is enabled, it is invoked once for each `RequiredTestIsolation` value in test apps with test codeunits requiring `Disabled` or `Function` isolation.

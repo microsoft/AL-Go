@@ -174,6 +174,54 @@ Describe "RunPipeline Action Tests" {
         $setCredentialCommands[0].Extent.Text | Should -Match '-exportForRunTests:\$runTestsInSeparateAction'
     }
 
+    It 'Wraps <Name> when useRequiredTestIsolation is <Enabled>' -TestCases @(
+        @{ Name = 'Run-TestsInBcContainer'; Enabled = $true; HasOverride = $false }
+        @{ Name = 'an existing override'; Enabled = $true; HasOverride = $true }
+        @{ Name = 'nothing'; Enabled = $false; HasOverride = $true }
+    ) {
+        param($Enabled, $HasOverride)
+
+        $isolationStatement = $runPipelineAst.Find({
+                param($node)
+                $node -is [System.Management.Automation.Language.IfStatementAst] -and
+                $node.Clauses[0].Item1.Extent.Text -eq '$settings.useRequiredTestIsolation'
+            }, $true)
+
+        function Trace-Information { }
+        function Run-TestsInBcContainer {
+            [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseApprovedVerbs', '', Justification = 'The stub matches the BCH command name.')]
+            param($extensionId, $appName)
+            "default:$extensionId/$appName"
+        }
+        function Find-TestAppFile { param($appId, $appName, $path) "$appId/$appName in $($path -join ';')" }
+        function Invoke-TestsWithRequiredIsolation {
+            param($parameters, $testAppFile, $runTests)
+            [PSCustomObject]@{ AppFile = $testAppFile; Result = (& $runTests $parameters) }
+        }
+
+        $projectPath = 'project'
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseDeclaredVarsMoreThanAssignments', 'buildArtifactFolder', Justification = 'Used by the extracted test isolation statement.')]
+        $buildArtifactFolder = 'artifacts'
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseDeclaredVarsMoreThanAssignments', 'install', Justification = 'Used by the extracted test isolation statement.')]
+        $install = @{ TestApps = @('(dependency.app)', 'installed.app') }
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseDeclaredVarsMoreThanAssignments', 'settings', Justification = 'Used by the extracted test isolation statement.')]
+        $settings = @{ useRequiredTestIsolation = $Enabled }
+        $runAlPipelineParams = @{}
+        $override = { param([Hashtable] $parameters) "override:$($parameters.extensionId)" }
+        if ($HasOverride) { $runAlPipelineParams.RunTestsInBcContainer = $override }
+
+        . ([scriptblock]::Create($isolationStatement.Extent.Text.Replace('$PSScriptRoot', "'$scriptRoot'")))
+
+        if ($Enabled) {
+            $result = & $runAlPipelineParams.RunTestsInBcContainer @{ extensionId = 'id'; appName = 'name' }
+            $result.AppFile | Should -Be "id/name in $(Join-Path $projectPath '.output');$(Join-Path $buildArtifactFolder 'TestApps');dependency.app;installed.app"
+            $result.Result | Should -Be $(if ($HasOverride) { 'override:id' } else { 'default:id/name' })
+        }
+        else {
+            [object]::ReferenceEquals($runAlPipelineParams.RunTestsInBcContainer, $override) | Should -BeTrue
+        }
+    }
+
     It 'Derives separate test eligibility from the deterministic reason list' {
         $eligibilityAssignments[0].Right.Extent.Text |
             Should -Be '$settings.useSeparateTestAction.enabled -and $separateTestActionIneligibilityReasons.Count -eq 0'
