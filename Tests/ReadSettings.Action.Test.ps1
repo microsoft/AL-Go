@@ -206,6 +206,65 @@ Describe "ReadSettings Action Tests" {
             $result.sources | Should -Match '(?m)^appRevision: default, derived from versioning strategy 15 \(runNumberOffset and GITHUB_RUN_NUMBER\)\r?$'
         }
 
+        It 'Preserves strategy <strategy> version data for <eventName>' -TestCases @(
+            @{ eventName = 'pull_request'; strategy = 3; expectedStrategy = 14; expectedMajorMinor = ''; expectedBuild = -1 }
+            @{ eventName = 'pull_request_target'; strategy = 3; expectedStrategy = 14; expectedMajorMinor = ''; expectedBuild = -1 }
+            @{ eventName = 'merge_group'; strategy = 3; expectedStrategy = 14; expectedMajorMinor = ''; expectedBuild = -1 }
+            @{ eventName = 'pull_request'; strategy = 19; expectedStrategy = 30; expectedMajorMinor = '2.0'; expectedBuild = 100 }
+            @{ eventName = 'pull_request_target'; strategy = 19; expectedStrategy = 30; expectedMajorMinor = '2.0'; expectedBuild = 100 }
+            @{ eventName = 'merge_group'; strategy = 19; expectedStrategy = 30; expectedMajorMinor = '2.0'; expectedBuild = 100 }
+        ) {
+            Param($eventName, $strategy, $expectedStrategy, $expectedMajorMinor, $expectedBuild)
+
+            $env:GITHUB_EVENT_NAME = $eventName
+            $env:ALGoRepoSettings = @{
+                runNumberOffset = 100
+                versioningStrategy = $strategy
+                repoVersion = '2.0.100'
+            } | ConvertTo-Json
+            $result = & $invokeAction
+            $version = Get-VersionNumber -Settings $result.settings
+
+            $result.settings.versioningStrategy | Should -Be $expectedStrategy
+            $result.settings.doNotSignApps | Should -BeTrue
+            $result.settings.appBuild | Should -Be -1
+            $result.settings.appRevision | Should -Be 100000142
+            $version.MajorMinorVersion | Should -Be $expectedMajorMinor
+            $version.BuildNumber | Should -Be $expectedBuild
+            $version.RevisionNumber | Should -Be 100000142
+            $result.sources | Should -Match '(?m)^versioningStrategy: settings ALGoRepoSettings \(Variable\), derived from GitHub pull request or merge group event and versioning strategy 3\r?$'
+            $result.sources | Should -Match '(?m)^appBuild: default, derived from versioning strategy 14 \(use build from app.json or repoVersion\)\r?$'
+            $result.sources | Should -Match '(?m)^appRevision: default, derived from versioning strategy 14 \(PRRevisionOffset, runNumberOffset and GITHUB_RUN_NUMBER\)\r?$'
+        }
+
+        It 'Infers strategy 14 while preserving the repoVersion flag from an explicit revision' {
+            $env:ALGoRepoSettings = @{
+                runNumberOffset = 100
+                versioningStrategy = 19
+                repoVersion = '2.0.100'
+                appRevision = 100000142
+            } | ConvertTo-Json
+            $result = & $invokeAction
+            $version = Get-VersionNumber -Settings $result.settings
+
+            $result.settings.versioningStrategy | Should -Be 30
+            $result.settings.appRevision | Should -Be 100000142
+            $version.MajorMinorVersion | Should -Be '2.0'
+            $version.BuildNumber | Should -Be 100
+            $result.sources | Should -Match '(?m)^versioningStrategy: settings ALGoRepoSettings \(Variable\), derived from appRevision matching the pull request revision calculation\r?$'
+            $result.sources | Should -Match '(?m)^appRevision: settings ALGoRepoSettings \(Variable\), derived from versioning strategy 14 \(PRRevisionOffset, runNumberOffset and GITHUB_RUN_NUMBER\)\r?$'
+        }
+
+        It 'Rejects pull request revisions outside the supported range' {
+            $env:GITHUB_EVENT_NAME = 'pull_request'
+            $env:ALGoRepoSettings = @{
+                runNumberOffset = [Int32]::MaxValue
+                versioningStrategy = 3
+            } | ConvertTo-Json
+
+            { & $scriptPath -workflowName '' -project '' } | Should -Throw -ExpectedMessage 'Pull request app revision * is outside the supported range*'
+        }
+
         It 'Traces strategy 15 derived from a maximum appBuild' {
             $env:ALGoRepoSettings = '{"runNumberOffset":100,"versioningStrategy":0,"appBuild":2147483647}'
             $result = & $invokeAction

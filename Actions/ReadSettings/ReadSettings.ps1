@@ -14,6 +14,7 @@
 $metadata = @{}
 
 $settings = ReadSettings -project $project -buildMode $buildMode -workflowName $workflowName -metadata $metadata
+$pullRequestRevision = [Int64]$PRRevisionOffset + [Int64]$settings.runNumberOffset + [Int64]$ENV:GITHUB_RUN_NUMBER
 
 if ($get) {
     $getSettings = $get.Split(',').Trim()
@@ -24,17 +25,28 @@ else {
 
 if ($ENV:GITHUB_EVENT_NAME -in @("pull_request_target", "pull_request", "merge_group")) {
     # In case of a PR, we do not want to sign apps and we want to use versioning strategy 15 (maxValue + runNumber)
-    OutputDebug "Applying settings for pull request: doNotSignApps = true, versioningStrategy = 15"
+    if (($settings.versioningStrategy -band 15) -eq 3) {
+        $settings.versioningStrategy = ($settings.versioningStrategy -band 16) + 14
+        $metadata.properties.versioningStrategy.sources += 'derived from GitHub pull request or merge group event and versioning strategy 3'
+    }
+    else {
+        $settings.versioningStrategy = 15
+        $metadata.properties.versioningStrategy.sources += 'derived from GitHub pull request or merge group event'
+    }
+    OutputDebug "Applying settings for pull request: doNotSignApps = true, versioningStrategy = $($settings.versioningStrategy)"
     $settings.doNotSignApps = $true
     $metadata.properties.doNotSignApps.sources += 'derived from GitHub pull request or merge group event'
-    $settings.versioningStrategy = 15
-    $metadata.properties.versioningStrategy.sources += 'derived from GitHub pull request or merge group event'
 }
 
 if ($settings.appBuild -eq [int32]::MaxValue) {
     OutputDebug "App build is set to maxValue, applying versioning strategy 15 (maxValue + runNumber)"
     $settings.versioningStrategy = 15
     $metadata.properties.versioningStrategy.sources += 'derived from appBuild set to maxValue'
+}
+elseif ($settings.appRevision -eq $pullRequestRevision) {
+    OutputDebug "App revision is set to maxValue, applying versioning strategy 14 (BUILD from app.json and maxValue)"
+    $settings.versioningStrategy = ($settings.versioningStrategy -band 16) + 14
+    $metadata.properties.versioningStrategy.sources += 'derived from appRevision matching the pull request revision calculation'
 }
 
 if ($settings.versioningstrategy -ne -1) {
@@ -62,6 +74,16 @@ if ($settings.versioningstrategy -ne -1) {
             $metadata.properties.appBuild.sources += 'derived from versioning strategy 3 (use build from app.json)'
             $settings.appRevision = $settings.runNumberOffset + [Int32]($ENV:GITHUB_RUN_NUMBER)
             $metadata.properties.appRevision.sources += 'derived from versioning strategy 3 (runNumberOffset and GITHUB_RUN_NUMBER)'
+        }
+        14 { # Use BUILD from app.json and maxValue
+            if ($pullRequestRevision -lt 0 -or $pullRequestRevision -gt [Int32]::MaxValue) {
+                throw "Pull request app revision $pullRequestRevision is outside the supported range (0-$([Int32]::MaxValue)). Adjust runNumberOffset."
+            }
+            OutputDebug "Applying versioning strategy 14: BUILD from app.json and pull request revision"
+            $settings.appBuild = -1
+            $settings.appRevision = [Int32]$pullRequestRevision
+            $metadata.properties.appBuild.sources += 'derived from versioning strategy 14 (use build from app.json or repoVersion)'
+            $metadata.properties.appRevision.sources += 'derived from versioning strategy 14 (PRRevisionOffset, runNumberOffset and GITHUB_RUN_NUMBER)'
         }
         15 { # Use maxValue and RUN_NUMBER
             OutputDebug "Applying versioning strategy 15: maxValue and RUN_NUMBER"
