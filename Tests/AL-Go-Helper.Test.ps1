@@ -141,6 +141,47 @@ Describe "AL-Go-Helper tests" {
         )
     }
 
+    Describe 'CommitFromNewFolder' {
+        BeforeAll {
+            [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseDeclaredVarsMoreThanAssignments', 'originalServerUrl', Justification = 'False positive.')]
+            $originalServerUrl = $env:GITHUB_SERVER_URL
+            [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseDeclaredVarsMoreThanAssignments', 'originalGhHost', Justification = 'False positive.')]
+            $originalGhHost = $env:GH_HOST
+            [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseDeclaredVarsMoreThanAssignments', 'originalRepository', Justification = 'False positive.')]
+            $originalRepository = $env:GITHUB_REPOSITORY
+        }
+
+        AfterAll {
+            $env:GITHUB_SERVER_URL = $originalServerUrl
+            $env:GH_HOST = $originalGhHost
+            $env:GITHUB_REPOSITORY = $originalRepository
+        }
+
+        It 'Creates the pull request on the GitHub host of the repository (<serverUrl>)' -TestCases @(
+            @{ serverUrl = 'https://contoso.ghe.com'; expectedHost = 'contoso.ghe.com' }
+            @{ serverUrl = 'https://github.com'; expectedHost = 'github.com' }
+        ) {
+            param($serverUrl, $expectedHost)
+            $env:GITHUB_SERVER_URL = $serverUrl
+            $env:GITHUB_REPOSITORY = 'organization/repository'
+            $env:GH_HOST = 'stale.example.com'
+            $branch = 'create-pte/main/261230120000'
+
+            Mock Write-Host { }
+            Mock ReadSettings { @{ commitOptions = @{ messageSuffix = ''; pullRequestLabels = @(); pullRequestAutoMerge = $false; pullRequestMergeMethod = 'squash' } } }
+            Mock invoke-git { }
+            Mock invoke-git { 'M  app.json' } -ParameterFilter { $command -eq 'status' }
+            Mock invoke-git { $branch } -ParameterFilter { $command -eq 'name-rev' }
+            $script:ghHostForPullRequest = $null
+            Mock invoke-gh { $script:ghHostForPullRequest = $env:GH_HOST } -ParameterFilter { $command -eq 'pr' }
+
+            CommitFromNewFolder -serverUrl "$serverUrl/organization/repository" -commitMessage 'New PTE (MyApp)' -branch $branch -headBranch 'main' | Should -BeTrue
+
+            Should -Invoke invoke-gh -Times 1 -Exactly -ParameterFilter { $command -eq 'pr' }
+            $script:ghHostForPullRequest | Should -Be $expectedHost
+        }
+    }
+
     Describe 'Get-VersionNumber' {
         # All tests share the same baseline settings to verify each strategy picks the correct source
         BeforeEach {

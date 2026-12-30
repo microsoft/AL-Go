@@ -63,6 +63,8 @@ Optional repository settings below show the defaults; ordinary deployments need 
 
 - Issue 2405 - Fix AppSource publishing failures reporting duplicate extension IDs when multiple versions of the same dependency are included. Only the highest included version is submitted.
 
+- Issue 2511 - On GitHub Enterprise Cloud with data residency (`*.ghe.com`), workflows that open pull requests (Create a new app, Create a new test app, Create a new performance test app, Add existing app or test app, Increment Version Number, Create release, Create Online Dev. Environment and Pull Power Platform changes) now create them in the repository's own GitHub host instead of `github.com`. Adding `GH_HOST` to these workflows is no longer needed; such workflow edits are removed by Update AL-Go System Files.
+
 ## v10.1
 
 ### Optional draft PR build skipping
