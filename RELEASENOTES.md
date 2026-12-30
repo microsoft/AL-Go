@@ -41,6 +41,10 @@ Optional repository settings below show the defaults; ordinary deployments need 
 }
 ```
 
+### Code signing on Linux
+
+The Sign action failed with `Failed to install signing tool` when the build job was running on Linux, because the .NET Sign CLI only supports Windows. When running on Linux, apps are now signed by a PowerShell implementation of the signing, which doesn't depend on any external signing tools. This works with a certificate in Azure Key Vault as well as with Azure Trusted Signing. Signing on Windows is unchanged. See [Code signing on Linux](Scenarios/Codesigning.md#code-signing-on-linux).
+
 ### Issues
 
 - Workspace build outputs now record the repository root so warning comparison can ignore checkout-root differences between runners.

@@ -36,3 +36,9 @@ Once you have an Azure Key Vault with your certificate in it and a Service Princ
 ```json
 "keyVaultCodesignCertificateName": "<Name of your code signing certificate>"
 ```
+
+## Code signing on Linux
+
+.NET Sign only supports Windows. When the build job is running on Linux (for example when [githubRunner](https://aka.ms/algosettings#githubrunner) is set to `ubuntu-latest`), AL-Go for GitHub signs the apps using a PowerShell script (SignNavxApp.ps1 in the Sign action) instead. The script creates the same kind of signature as .NET Sign and doesn't depend on any external signing tools.
+
+The setup described above is the same on Windows and Linux, and signing using [Azure Trusted Signing](https://aka.ms/algosettings#trustedSigning) is supported on Linux as well.
