@@ -1229,6 +1229,8 @@ function CommitFromNewFolder {
             }
         }
         invoke-git push -u $serverUrl $branch
+        # Without GH_HOST, gh resolves --repo OWNER/REPO to github.com and ignores git remotes on other hosts (e.g. <enterprise>.ghe.com)
+        $env:GH_HOST = ([Uri]$env:GITHUB_SERVER_URL).Host
         try {
             if ($settings.commitOptions.pullRequestLabels) {
                 $labels = "$($settings.commitOptions.pullRequestLabels -join ",")"
