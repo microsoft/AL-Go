@@ -476,7 +476,13 @@ function Get-UnmodifiedAppsFromBaselineWorkflowRun {
         $modifiedFiles -like "$($_)$([System.IO.Path]::DirectorySeparatorChar)*"
     })
     OutputMessageAndArray -message "Modified folders" -arrayOfStrings $modifiedFolders
-    Sort-AppFoldersByDependencies -appFolders $allFolders -baseFolder $baseFolder -skippedApps ([ref] $skipFolders) -unknownDependencies ([ref]$unknownDependencies) -knownApps ([ref] $knownApps) -selectSubordinates $modifiedFolders | Out-Null
+    if ($settings.ContainsKey('incrementalBuilds') -and $settings.incrementalBuilds -and $settings.incrementalBuilds.mode -eq 'onlyModifiedApps') {
+        # Only rebuild modified apps - dependent apps are also downloaded from the baseline workflow run
+        $skipFolders = @($allFolders | Where-Object { $modifiedFolders -notcontains $_ })
+    }
+    else {
+        Sort-AppFoldersByDependencies -appFolders $allFolders -baseFolder $baseFolder -skippedApps ([ref] $skipFolders) -unknownDependencies ([ref]$unknownDependencies) -knownApps ([ref] $knownApps) -selectSubordinates $modifiedFolders | Out-Null
+    }
     OutputMessageAndArray -message "Skip folders" -arrayOfStrings $skipFolders
 
     $downloadAppFolders = @($settings.appFolders | Where-Object { $skipFolders -contains (ConvertTo-RepoRelativePath -folder $_ -projectPath $projectPath -baseFolder $baseFolder) })

@@ -1,3 +1,7 @@
+### New incremental builds mode: onlyModifiedApps
+
+`incrementalBuilds.mode` now supports `onlyModifiedApps`, which rebuilds only the modified apps. Unlike `modifiedApps`, apps depending on modified apps are not rebuilt; they are reused from the latest successful CI/CD build. See [incrementalBuilds](https://aka.ms/algosettings#incrementalBuilds).
+
 ### AL-Go settings schema
 
 The settings schema now recognizes `enableAppSourceCop`, `enablePerTenantExtensionCop`, `CICDPushBranches`, `CICDPullRequestBranches`, `BcContainerHelperVersion`, `trustedNuGetFeeds`, `ConditionalSettings`, `workflowSchedule`, and `workflowConcurrency`.
