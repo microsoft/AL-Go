@@ -87,6 +87,15 @@ function ShouldBuildProject {
         return $true
     }
 
+    # Changes matching the project's projectBuildPatterns (repo-relative) also select the project
+    $projectSettings = ReadSettings -baseFolder $baseFolder -project $project
+    foreach($pattern in $projectSettings.projectBuildPatterns) {
+        if ($modifiedFiles -like (Join-Path $baseFolder $pattern)) {
+            Write-Host "Modified files match projectBuildPatterns '$pattern' for project $project"
+            return $true
+        }
+    }
+
     Write-Host "No modified files found for project $project. Not building project $project"
     return $false
 }

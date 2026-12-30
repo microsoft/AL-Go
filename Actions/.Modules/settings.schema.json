@@ -798,6 +798,13 @@
             },
             "description": "An array of patterns to be used for triggering full builds. See https://aka.ms/ALGoSettings#fullbuildpatterns"
         },
+        "projectBuildPatterns": {
+            "type": "array",
+            "items": {
+                "type": "string"
+            },
+            "description": "An array of repository-relative patterns. In incremental builds, changes matching one of a project's patterns select that project for building. See https://aka.ms/ALGoSettings#projectbuildpatterns"
+        },
         "excludeEnvironments": {
             "type": "array",
             "items": {
