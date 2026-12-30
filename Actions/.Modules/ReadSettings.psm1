@@ -306,6 +306,7 @@ function GetDefaultSettings
         "incrementalBuilds"                             = [ordered]@{
             "onPush"                                    = $false
             "onPull_Request"                            = $true
+            "useMergeQueueBaseline"                     = $false
             "onSchedule"                                = $false
             "retentionDays"                             = 30
             "mode"                                      = "modifiedApps" # modifiedProjects, modifiedApps

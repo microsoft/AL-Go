@@ -25,16 +25,26 @@ if ($ENV:GITHUB_EVENT_NAME -eq 'pull_request') {
 Write-Host "$($ENV:GITHUB_EVENT_NAME) on $targetBranch"
 $buildAllProjects, $publishSkippedProjects = Get-BuildAllProjectsBasedOnEventAndSettings -ghEventName $ENV:GITHUB_EVENT_NAME -settings $settings
 
+$mergeQueueBaseline = $null
+if (Test-UseMergeQueueBaseline -ghEventName $env:GITHUB_EVENT_NAME -settings $settings -buildAllProjects $buildAllProjects) {
+    $mergeQueueBaseline = Get-MergeQueueBaseline -token $token -baseFolder $baseFolder -settings $settings -maxBuildDepth $maxBuildDepth
+}
+
 $modifiedFiles = @()
 $baselineWorkflowRunId = 0 #default to 0, which means no baseline workflow run ID is set
 $baselineWorkflowSHA = ''
 if(-not $buildAllProjects) {
     Write-Host "::group::Determine Baseline Workflow ID"
-    $baselineWorkflowRunId,$baselineWorkflowSHA = FindLatestSuccessfulCICDRun -repository $env:GITHUB_REPOSITORY -branch $targetBranch -token $token -retention $settings.incrementalBuilds.retentionDays
+    if ($mergeQueueBaseline) {
+        $baselineWorkflowRunId, $baselineWorkflowSHA = $mergeQueueBaseline.runId, $mergeQueueBaseline.sha
+    }
+    else {
+        $baselineWorkflowRunId,$baselineWorkflowSHA = FindLatestSuccessfulCICDRun -repository $env:GITHUB_REPOSITORY -branch $targetBranch -token $token -retention $settings.incrementalBuilds.retentionDays
+    }
     Write-Host "::endgroup::"
 
     if (-not ($baselineWorkflowSHA -and $baselineWorkflowRunId -ne '0')) {
-        OutputNotice -message "Unable to locate a successful CI/CD run for branch $targetBranch, newer than $($settings.incrementalBuilds.retentionDays) days, building all projects"
+        OutputNotice -message "Unable to locate a suitable baseline for branch $targetBranch, newer than $($settings.incrementalBuilds.retentionDays) days, building all projects"
         $buildAllProjects = $true
     }
     else {

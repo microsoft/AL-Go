@@ -1,3 +1,7 @@
+### Merge-queue baselines for PR validation (preview)
+
+Added an opt-in option for incremental PR builds to reuse compatible merge-queue build artifacts as their baseline.
+
 ### AL-Go settings schema
 
 The settings schema now recognizes `enableAppSourceCop`, `enablePerTenantExtensionCop`, `CICDPushBranches`, `CICDPullRequestBranches`, `BcContainerHelperVersion`, `trustedNuGetFeeds`, `ConditionalSettings`, `workflowSchedule`, and `workflowConcurrency`.

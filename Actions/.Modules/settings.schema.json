@@ -675,6 +675,11 @@
                 "onPull_Request": {
                     "type": "boolean"
                 },
+                "useMergeQueueBaseline": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Use merge-queue builds as PR baselines. Enable only when using a merge queue; falls back to CI/CD when no suitable baseline is available."
+                },
                 "onSchedule": {
                     "type": "boolean"
                 },
