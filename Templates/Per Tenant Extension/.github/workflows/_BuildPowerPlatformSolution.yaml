@@ -40,6 +40,11 @@ on:
         description: Specifies the telemetry scope for the telemetry signal
         required: false
         type: string
+      workflowName:
+        description: Name of the calling AL-Go workflow, used for reading workflow specific settings (default is github.workflow)
+        required: false
+        default: ''
+        type: string
 
 permissions:
   contents: read
@@ -48,6 +53,7 @@ permissions:
 env:
   ALGoOrgSettings: ${{ vars.ALGoOrgSettings }}
   ALGoRepoSettings: ${{ vars.ALGoRepoSettings }}
+  WorkflowName: ${{ inputs.workflowName || github.workflow }}
 
 jobs:
   Build:
@@ -69,6 +75,7 @@ jobs:
         with:
           shell: ${{ inputs.shell }}
           project: ${{ inputs.project }}
+          workflowName: ${{ inputs.workflowName || github.workflow }}
           get: type,powerPlatformSolutionFolder,appRevision,appBuild
 
       - name: Build

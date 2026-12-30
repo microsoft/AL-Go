@@ -772,6 +772,57 @@ InModuleScope ReadSettings { # Allows testing of private functions
             Remove-Item -Path $tempName -Recurse -Force
         }
 
+        It 'Uses the WorkflowName environment variable as default workflow name (called workflows)' {
+            Mock Write-Host { }
+            Mock Out-Host { }
+
+            $tempName = Join-Path ([System.IO.Path]::GetTempPath()) ([Guid]::NewGuid().ToString())
+            $githubFolder = Join-Path $tempName ".github"
+            New-Item $githubFolder -ItemType Directory | Out-Null
+            @{ "country" = "calling" } | ConvertTo-Json | Set-Content -Path (Join-Path $githubFolder "Calling Workflow.settings.json") -Encoding utf8 -Force
+            @{ "country" = "called" } | ConvertTo-Json | Set-Content -Path (Join-Path $githubFolder "Called Workflow.settings.json") -Encoding utf8 -Force
+            $conditionalSettings = @{
+                "conditionalSettings" = @(
+                    @{
+                        "workflows" = @( 'Called Workflow' )
+                        "settings"  = @{ "repoVersion" = "2.0" }
+                    }
+                )
+            }
+
+            $savedGitHubWorkflow = $ENV:GITHUB_WORKFLOW
+            $savedWorkflowName = $ENV:WorkflowName
+            try {
+                $ENV:ALGoOrgSettings = ''
+                $ENV:ALGoRepoSettings = $conditionalSettings | ConvertTo-Json -Depth 99
+                # In a called workflow, GITHUB_WORKFLOW is the name of the calling workflow
+                $ENV:GITHUB_WORKFLOW = 'Calling Workflow'
+
+                # Without WorkflowName, GITHUB_WORKFLOW is used
+                $ENV:WorkflowName = ''
+                $settings = ReadSettings -baseFolder $tempName -project '' -repoName 'repo' -branchName 'main' -userName 'user'
+                $settings.country | Should -Be 'calling'
+                $settings.repoVersion | Should -Be '1.0'
+
+                # With WorkflowName (set by AL-Go workflows, the name can have a leading space), the workflow specific and conditional settings of the called workflow are used
+                $ENV:WorkflowName = ' Called Workflow'
+                $settings = ReadSettings -baseFolder $tempName -project '' -repoName 'repo' -branchName 'main' -userName 'user'
+                $settings.country | Should -Be 'called'
+                $settings.repoVersion | Should -Be '2.0'
+
+                # An explicitly specified workflow name still takes precedence
+                $settings = ReadSettings -baseFolder $tempName -project '' -repoName 'repo' -workflowName 'Calling Workflow' -branchName 'main' -userName 'user'
+                $settings.country | Should -Be 'calling'
+                $settings.repoVersion | Should -Be '1.0'
+            }
+            finally {
+                $ENV:GITHUB_WORKFLOW = $savedGitHubWorkflow
+                $ENV:WorkflowName = $savedWorkflowName
+                $ENV:ALGoRepoSettings = ''
+                Remove-Item -Path $tempName -Recurse -Force
+            }
+        }
+
         It 'Protection from an earlier source prevents a later override' {
             Mock Write-Host { }
             Mock Out-Host { }

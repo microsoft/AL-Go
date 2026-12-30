@@ -402,7 +402,7 @@ function GetDefaultSettings
     .PARAMETER buildMode
         The build mode to use when there are conditional settings. Default is "Default".
     .PARAMETER workflowName
-        The name of the workflow. Default is $ENV:GITHUB_WORKFLOW when running in GitHub Actions.
+        The name of the workflow. Default is $ENV:WorkflowName when set (AL-Go workflows set it to their own name, also when they are called by another workflow, where $ENV:GITHUB_WORKFLOW is the name of the calling workflow), otherwise $ENV:GITHUB_WORKFLOW when running in GitHub Actions.
     .PARAMETER userName
         The name of the user. Default is $ENV:GITHUB_ACTOR when running in GitHub Actions.
     .PARAMETER branchName
@@ -428,7 +428,7 @@ function ReadSettings {
         [string] $repoName = "$ENV:GITHUB_REPOSITORY",
         [string] $project = '.',
         [string] $buildMode = "Default",
-        [string] $workflowName = "$ENV:GITHUB_WORKFLOW",
+        [string] $workflowName = $(if ($ENV:WorkflowName) { "$ENV:WorkflowName" } else { "$ENV:GITHUB_WORKFLOW" }),
         [string] $userName = "$ENV:GITHUB_ACTOR",
         [string] $branchName = "$ENV:GITHUB_REF_NAME",
         [string] $trigger = "$ENV:GITHUB_EVENT_NAME",
