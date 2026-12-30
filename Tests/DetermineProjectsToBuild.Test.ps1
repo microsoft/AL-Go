@@ -783,6 +783,40 @@ Describe "Get-ProjectsToBuild" {
         $buildOrder[1].buildDimensions[0].project | Should -BeExactly "Project2"
     }
 
+    It 'builds a selected dependency provider before consumers when another provider has already built' {
+        $baseApp = @{ id = '83fb8305-4079-415d-a25d-8132f0436fd1'; name = 'Base App'; publisher = 'Contoso'; version = '1.0.0.0'; dependencies = @() }
+        $sharedApp = @{ id = '83fb8305-4079-415d-a25d-8132f0436fd2'; name = 'Shared App'; publisher = 'Contoso'; version = '1.0.0.0'; dependencies = @(@{ id = $baseApp.id; name = $baseApp.name; publisher = $baseApp.publisher; version = $baseApp.version }) }
+        $fastApp = @{ id = $sharedApp.id; name = $sharedApp.name; publisher = $sharedApp.publisher; version = $sharedApp.version; dependencies = @() }
+        $consumerApp = @{ id = '83fb8305-4079-415d-a25d-8132f0436fd3'; name = 'Consumer App'; publisher = 'Contoso'; version = '1.0.0.0'; dependencies = @(@{ id = $sharedApp.id; name = $sharedApp.name; publisher = $sharedApp.publisher; version = $sharedApp.version }) }
+
+        foreach($project in @('Slow', 'Base', 'Fast', 'Consumer')) {
+            New-Item -Path "$baseFolder/$project/.AL-Go/settings.json" -type File -Force
+        }
+        New-Item -Path "$baseFolder/Slow/app/app.json" -Value (ConvertTo-Json $sharedApp -Depth 10) -type File -Force
+        New-Item -Path "$baseFolder/Base/app/app.json" -Value (ConvertTo-Json $baseApp -Depth 10) -type File -Force
+        New-Item -Path "$baseFolder/Fast/app/app.json" -Value (ConvertTo-Json $fastApp -Depth 10) -type File -Force
+        New-Item -Path "$baseFolder/Consumer/app/app.json" -Value (ConvertTo-Json $consumerApp -Depth 10) -type File -Force
+
+        $originalSettings = $env:Settings
+        try {
+            $alGoSettings = @{ fullBuildPatterns = @(); projects = @(); powerPlatformSolutionFolder = ''; useProjectDependencies = $true }
+            New-Item -Path "$baseFolder/.github" -ItemType Directory -Force
+            $alGoSettings | ConvertTo-Json -Depth 99 -Compress | Out-File (Join-Path $baseFolder ".github/AL-Go-Settings.json") -Encoding UTF8
+            $env:Settings = ConvertTo-Json $alGoSettings -Depth 99 -Compress
+            $result = AnalyzeProjectDependencies -baseFolder $baseFolder -projects @('Slow', 'Base', 'Fast', 'Consumer')
+
+            $result.FullProjectsOrder[0].projects | Should -Contain 'Base'
+            $result.FullProjectsOrder[0].projects | Should -Contain 'Fast'
+            $result.FullProjectsOrder[0].projects | Should -Not -Contain 'Slow'
+            $result.FullProjectsOrder[0].projects | Should -Not -Contain 'Consumer'
+            $result.FullProjectsOrder[1].projects | Should -BeExactly @('Slow')
+            $result.FullProjectsOrder[2].projects | Should -BeExactly @('Consumer')
+        }
+        finally {
+            $env:Settings = $originalSettings
+        }
+    }
+
     It 'loads dependent projects correctly, if useProjectDependencies is set to false in a project setting' {
         # Add three dependent projects
         # Project 1
