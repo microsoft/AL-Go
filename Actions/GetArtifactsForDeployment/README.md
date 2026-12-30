@@ -17,6 +17,7 @@ none
 | artifactsVersion | Yes | Artifacts version to download (current, prerelease, draft, latest or version number) | |
 | artifactsFolder | Yes | Folder in which the artifacts will be downloaded | |
 | buildMode | | Build mode used when building the artifacts | Default |
+| projects | | Projects to download | * |
 
 ## OUTPUT
 
