@@ -349,10 +349,10 @@ function Save-ReviewRunManifest {
         $engineRepository = ([string]$env:GITHUB_ACTION_REPOSITORY).Trim()
     }
     $engineSha = ([string]$env:COPILOT_REVIEW_ENGINE_COMMIT).Trim()
-    if ($engineSha -and $engineSha -notmatch '\A[a-fA-F0-9]{40}\z') {
-        throw "COPILOT_REVIEW_ENGINE_COMMIT must be a full 40-character commit SHA; received '$engineSha'."
+    if ($engineSha -and -not (Test-FullGitObjectId -ObjectId $engineSha)) {
+        throw "COPILOT_REVIEW_ENGINE_COMMIT must be a full 40- or 64-character commit SHA; received '$engineSha'."
     }
-    if (-not $engineSha -and $engineRef -match '\A[a-fA-F0-9]{40}\z') {
+    if (-not $engineSha -and (Test-FullGitObjectId -ObjectId $engineRef)) {
         $engineSha = $engineRef
     }
     # Action archives do not carry .git, and resolving a mutable ref now cannot

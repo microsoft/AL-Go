@@ -315,6 +315,12 @@ function Get-CopilotSecurityArguments {
     )
 }
 
+function Test-FullGitObjectId {
+    param([string] $ObjectId)
+
+    return $ObjectId -cmatch '\A[0-9A-Fa-f]{40}(?:[0-9A-Fa-f]{24})?\z'
+}
+
 function Get-ValidatedPrHeadCommit {
     param(
         [Parameter(Mandatory)][object] $Context,
@@ -322,8 +328,8 @@ function Get-ValidatedPrHeadCommit {
         [Parameter(Mandatory)][string] $ExpectedHeadSha
     )
 
-    if ($ExpectedHeadSha -notmatch '\A[a-fA-F0-9]{40}\z') {
-        throw "Expected PR head must be a full 40-character commit SHA; received '$ExpectedHeadSha'."
+    if (-not (Test-FullGitObjectId -ObjectId $ExpectedHeadSha)) {
+        throw "Expected PR head must be a full 40- or 64-character commit SHA; received '$ExpectedHeadSha'."
     }
 
     $resolvedHead = @(
@@ -336,7 +342,7 @@ function Get-ValidatedPrHeadCommit {
         )
     ) | Select-Object -First 1
     $resolvedHead = ([string]$resolvedHead).Trim()
-    if ($resolvedHead -notmatch '\A[a-fA-F0-9]{40}\z') {
+    if (-not (Test-FullGitObjectId -ObjectId $resolvedHead)) {
         throw "Fetched PR head '$RemoteRef' did not resolve to a full commit SHA."
     }
     if (-not $resolvedHead.Equals($ExpectedHeadSha, [StringComparison]::OrdinalIgnoreCase)) {

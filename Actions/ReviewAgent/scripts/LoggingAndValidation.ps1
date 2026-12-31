@@ -213,8 +213,8 @@ function Assert-Config {
     else {
         if ($PrNumber -eq 0) { throw 'PR_NUMBER is required' }
         if (-not $PrHeadSha) { throw 'PR_HEAD_SHA is required' }
-        if ($PrHeadSha -notmatch '\A[a-fA-F0-9]{40}\z') {
-            throw "PR_HEAD_SHA must be a full 40-character commit SHA; received '$PrHeadSha'."
+        if (-not (Test-FullGitObjectId -ObjectId $PrHeadSha)) {
+            throw "PR_HEAD_SHA must be a full 40- or 64-character commit SHA; received '$PrHeadSha'."
         }
     }
     $null = & git check-ref-format "refs/heads/$BaseBranch" 2>&1

@@ -83,7 +83,7 @@ if ([string]::IsNullOrWhiteSpace($marketplace) -or $marketplace -notmatch '^[^/\
 if ([string]::IsNullOrWhiteSpace($marketplaceRef)) {
     throw 'marketplaceRef must be a non-empty release tag, or a branch for prototype testing.'
 }
-if ($marketplaceRef -match '^[0-9a-fA-F]{40}$') {
+if ($marketplaceRef -cmatch '^[0-9A-Fa-f]{40}(?:[0-9A-Fa-f]{24})?$') {
     throw 'Copilot CLI marketplace refs support branches and tags, not raw commit SHAs. Use a BCQuality release tag.'
 }
 $knownLayers = @('microsoft', 'community', 'custom')

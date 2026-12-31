@@ -1,3 +1,7 @@
+### SHA-256 Git object IDs
+
+GitHub's [public preview for SHA-256 Git repositories](https://blog.github.com/changelog/2026-12-03-sha-256-git-repositories-are-now-in-public-preview/) introduces 64-character commit IDs alongside existing 40-character SHA-1 IDs. Copilot PR Review and its diagnostics now handle both lengths. The fetched PR head must still match the full expected commit before review.
+
 ### AL-Go settings schema
 
 The settings schema now recognizes `enableAppSourceCop`, `enablePerTenantExtensionCop`, `CICDPushBranches`, `CICDPullRequestBranches`, `BcContainerHelperVersion`, `trustedNuGetFeeds`, `ConditionalSettings`, `workflowSchedule`, and `workflowConcurrency`.
